@@ -6,10 +6,13 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QLockFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QVariantMap>
+#include <xkbcommon/xkbcommon.h>
 
 namespace {
 
@@ -142,6 +145,170 @@ QString unescapeComposeString(const QString &raw)
     return result;
 }
 
+QString escapedComposeString(const QString &value)
+{
+    QString result;
+    result.reserve(value.size());
+    for (const QChar ch : value) {
+        switch (ch.unicode()) {
+        case '\\': result += QStringLiteral("\\\\"); break;
+        case '"': result += QStringLiteral("\\\""); break;
+        case '\n': result += QStringLiteral("\\012"); break;
+        case '\r': result += QStringLiteral("\\015"); break;
+        case '\t': result += QStringLiteral("\\011"); break;
+        case '\b': result += QStringLiteral("\\010"); break;
+        case '\f': result += QStringLiteral("\\014"); break;
+        case '\v': result += QStringLiteral("\\013"); break;
+        default: result += ch;
+        }
+    }
+    return result;
+}
+
+QString composeEntryLine(const QString &keys, const QString &value)
+{
+    QStringList tokens = keys.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    for (QString &token : tokens)
+        token = QLatin1Char('<') + token + QLatin1Char('>');
+    return tokens.join(QLatin1Char(' ')) + QStringLiteral(" : \"")
+        + escapedComposeString(value) + QLatin1Char('"');
+}
+
+bool validKeys(const QString &keys)
+{
+    const QStringList tokens = keys.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    if (tokens.isEmpty() || tokens.size() > 16)
+        return false;
+    for (const QString &token : tokens) {
+        if (token.contains(QLatin1Char('<')) || token.contains(QLatin1Char('>'))
+            || token.contains(QLatin1Char(':')) || token.contains(QLatin1Char('"'))
+            || token.contains(QLatin1Char('\\')) || token.contains(QChar::Null))
+            return false;
+        const QByteArray name = token.toLatin1();
+        if (QString::fromLatin1(name) != token
+            || xkb_keysym_from_name(name.constData(), XKB_KEYSYM_NO_FLAGS) == XKB_KEY_NoSymbol)
+            return false;
+    }
+    return true;
+}
+
+QString writeTargetPath(const QString &path)
+{
+    const QFileInfo info(path);
+    if (!info.isSymLink())
+        return info.absoluteFilePath();
+    const QString target = info.symLinkTarget();
+    return target.isEmpty() ? QString() : QFileInfo(target).absoluteFilePath();
+}
+
+bool readRawLines(const QString &path, QList<QByteArray> *lines, QString *error)
+{
+    QFile file(path);
+    if (!file.exists())
+        return true;
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = QStringLiteral("Cannot read %1: %2").arg(path, file.errorString());
+        return false;
+    }
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        *error = QStringLiteral("Cannot read %1: %2").arg(path, file.errorString());
+        return false;
+    }
+    qsizetype start = 0;
+    while (start < bytes.size()) {
+        const qsizetype newline = bytes.indexOf('\n', start);
+        if (newline < 0) {
+            lines->append(bytes.mid(start));
+            start = bytes.size();
+        } else {
+            lines->append(bytes.mid(start, newline - start + 1));
+            start = newline + 1;
+        }
+    }
+    return true;
+}
+
+QString lineContent(const QByteArray &rawLine)
+{
+    QByteArray line = rawLine;
+    if (line.endsWith('\n'))
+        line.chop(1);
+    if (line.endsWith('\r'))
+        line.chop(1);
+    return QString::fromUtf8(line);
+}
+
+struct ParsedEntryLine {
+    QStringList keys;
+    QString value;
+    QString trailingComment;
+};
+
+ParsedEntryLine parseEntryLine(const QString &line)
+{
+    static const QRegularExpression entryPattern(
+        QStringLiteral(R"REGEX(^\s*((?:<[^>]+>\s*)+):\s*"((?:\\.|[^"\\])*)"(\s+#.*)?\s*$)REGEX"));
+    static const QRegularExpression keyPattern(QStringLiteral(R"(<([^>]+)>)"));
+    const auto match = entryPattern.match(line);
+    ParsedEntryLine entry;
+    if (!match.hasMatch())
+        return entry;
+    auto keyMatch = keyPattern.globalMatch(match.captured(1));
+    while (keyMatch.hasNext())
+        entry.keys << keyMatch.next().captured(1);
+    entry.value = unescapeComposeString(match.captured(2));
+    entry.trailingComment = match.captured(3);
+    return entry;
+}
+
+QString entryCommentForLine(const QString &line)
+{
+    return parseEntryLine(line).trailingComment;
+}
+
+QString mutationLockPath(const QString &path)
+{
+    const QString target = writeTargetPath(path);
+    return target.isEmpty() ? QString() : target + QStringLiteral(".omaxcompose.lock");
+}
+
+QString displayedPersonalValue(const QVariantList &entries, const QString &keys)
+{
+    for (const QVariant &entry : entries) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("keys")).toString() == keys
+            && row.value(QStringLiteral("editable")).toBool())
+            return row.value(QStringLiteral("value")).toString();
+    }
+    return {};
+}
+
+bool writePersonalFile(const QString &path, const QByteArray &contents, QString *error)
+{
+    const QString parentPath = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(parentPath)) {
+        *error = QStringLiteral("Cannot create directory %1").arg(parentPath);
+        return false;
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        *error = QStringLiteral("Cannot write %1: %2").arg(path, file.errorString());
+        return false;
+    }
+    if (file.write(contents) != contents.size()) {
+        *error = QStringLiteral("Cannot write %1: %2").arg(path, file.errorString());
+        file.cancelWriting();
+        return false;
+    }
+    if (!file.commit()) {
+        *error = QStringLiteral("Cannot save %1: %2").arg(path, file.errorString());
+        return false;
+    }
+    return true;
+}
+
 class ComposeReader
 {
 public:
@@ -179,9 +346,6 @@ public:
         int lineNumber = 0;
         static const QRegularExpression includePattern(
             QStringLiteral(R"REGEX(^\s*include\s+"((?:\\.|[^"\\])*)"\s*(?:#.*)?$)REGEX"));
-        static const QRegularExpression entryPattern(
-            QStringLiteral(R"REGEX(^\s*((?:<[^>]+>\s*)+):\s*"((?:\\.|[^"\\])*)")REGEX"));
-        static const QRegularExpression keyPattern(QStringLiteral(R"(<([^>]+)>)"));
 
         while (!stream.atEnd()) {
             const QString line = stream.readLine();
@@ -204,20 +368,13 @@ public:
                 continue;
             }
 
-            const auto match = entryPattern.match(line);
-            if (!match.hasMatch())
-                continue;
-
-            QStringList keys;
-            auto keyMatch = keyPattern.globalMatch(match.captured(1));
-            while (keyMatch.hasNext())
-                keys << keyMatch.next().captured(1);
-            if (keys.isEmpty())
+            const ParsedEntryLine parsed = parseEntryLine(line);
+            if (parsed.keys.isEmpty())
                 continue;
 
             ComposeEntry entry;
-            entry.keys = keys.join(QLatin1Char(' '));
-            entry.value = unescapeComposeString(match.captured(2));
+            entry.keys = parsed.keys.join(QLatin1Char(' '));
+            entry.value = parsed.value;
             entry.source = path == personalFile ? QStringLiteral("Personal") : sourceName(path);
             entry.category = category;
             entries.insert(entry.keys, entry); // XCompose's later definition wins.
@@ -271,6 +428,175 @@ QString Backend::error() const
     return m_error;
 }
 
+QString Backend::actionError() const
+{
+    return m_actionError;
+}
+
+bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QString &value)
+{
+    m_actionError.clear();
+    const QString normalizedOld = oldKeys.trimmed().simplified();
+    const QString normalizedKeys = keys.trimmed().simplified();
+    if (value.contains(QChar::Null)) {
+        m_actionError = QStringLiteral("Shortcut output cannot contain a null character.");
+        emit changed();
+        return false;
+    }
+    if (!validKeys(normalizedKeys)) {
+        m_actionError = QStringLiteral("Enter a valid sequence of key names.");
+        emit changed();
+        return false;
+    }
+
+    const QString targetPath = writeTargetPath(m_composeFile);
+    if (targetPath.isEmpty()) {
+        m_actionError = QStringLiteral("Cannot save through a broken symbolic link.");
+        emit changed();
+        return false;
+    }
+    QLockFile lock(mutationLockPath(m_composeFile));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock()) {
+        m_actionError = lock.error() == QLockFile::PermissionError
+            ? QStringLiteral("Cannot create the compose file lock. Check directory permissions.")
+            : QStringLiteral("Another OmaXCompose write is in progress.");
+        emit changed();
+        return false;
+    }
+
+    ComposeReader reader;
+    reader.personalFile = QFileInfo(m_composeFile).canonicalFilePath();
+    reader.readFile(m_composeFile);
+    QList<QByteArray> lines;
+    if (!readRawLines(m_composeFile, &lines, &m_actionError)) {
+        emit changed();
+        return false;
+    }
+    int oldLine = -1;
+    int targetLine = -1;
+    for (int index = 0; index < lines.size(); ++index) {
+        const ParsedEntryLine entry = parseEntryLine(lineContent(lines.at(index)));
+        if (entry.keys.isEmpty())
+            continue;
+        const QString lineSequence = entry.keys.join(QLatin1Char(' '));
+        if (!normalizedOld.isEmpty() && lineSequence == normalizedOld)
+            oldLine = index;
+        if (lineSequence == normalizedKeys)
+            targetLine = index;
+    }
+
+    if (!normalizedOld.isEmpty() && oldLine < 0) {
+        m_actionError = QStringLiteral("That personal shortcut no longer exists. Reload and try again.");
+        emit changed();
+        return false;
+    }
+    if (!normalizedOld.isEmpty()
+        && (!reader.entries.contains(normalizedOld)
+            || reader.entries.value(normalizedOld).source != QLatin1String("Personal")
+            || displayedPersonalValue(m_entries, normalizedOld)
+                != reader.entries.value(normalizedOld).value)) {
+        m_actionError = QStringLiteral("This shortcut changed on disk. Reload before editing it.");
+        emit changed();
+        return false;
+    }
+    if (targetLine >= 0 && targetLine != oldLine) {
+        m_actionError = QStringLiteral("A personal shortcut already uses those keys.");
+        emit changed();
+        return false;
+    }
+    if (normalizedOld.isEmpty() && reader.entries.contains(normalizedKeys)
+        && reader.entries.value(normalizedKeys).source == QLatin1String("Personal")) {
+        m_actionError = QStringLiteral("A personal shortcut already uses those keys.");
+        emit changed();
+        return false;
+    }
+
+    const QString newLine = composeEntryLine(normalizedKeys, value);
+    if (oldLine >= 0) {
+        const QByteArray oldEnding = lines.at(oldLine).endsWith("\r\n") ? QByteArray("\r\n")
+            : lines.at(oldLine).endsWith('\n') ? QByteArray("\n") : QByteArray();
+        lines[oldLine] = (newLine + entryCommentForLine(lineContent(lines.at(oldLine)))).toUtf8()
+            + oldEnding;
+    } else {
+        if (lines.isEmpty() && !reader.entries.size()) {
+            const QString localePath = localeComposePath();
+            if (!localePath.isEmpty())
+                lines << QByteArray("include \"%L\"\n");
+        }
+        if (!lines.isEmpty() && !lines.last().endsWith('\n'))
+            lines.last().append('\n');
+        lines << newLine.toUtf8() + QByteArray("\n");
+    }
+    QByteArray contents;
+    for (const QByteArray &line : lines)
+        contents += line;
+    if (!writePersonalFile(targetPath, contents, &m_actionError)) {
+        emit changed();
+        return false;
+    }
+    reload();
+    return true;
+}
+
+bool Backend::deleteEntry(const QString &keys)
+{
+    m_actionError.clear();
+    const QString normalizedKeys = keys.trimmed().simplified();
+    const QString targetPath = writeTargetPath(m_composeFile);
+    if (targetPath.isEmpty()) {
+        m_actionError = QStringLiteral("Cannot save through a broken symbolic link.");
+        emit changed();
+        return false;
+    }
+    QLockFile lock(mutationLockPath(m_composeFile));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock()) {
+        m_actionError = lock.error() == QLockFile::PermissionError
+            ? QStringLiteral("Cannot create the compose file lock. Check directory permissions.")
+            : QStringLiteral("Another OmaXCompose write is in progress.");
+        emit changed();
+        return false;
+    }
+    ComposeReader reader;
+    reader.personalFile = QFileInfo(m_composeFile).canonicalFilePath();
+    reader.readFile(m_composeFile);
+    if (!reader.entries.contains(normalizedKeys)
+        || reader.entries.value(normalizedKeys).source != QLatin1String("Personal")) {
+        m_actionError = QStringLiteral("Only personal shortcuts can be removed.");
+        emit changed();
+        return false;
+    }
+    if (displayedPersonalValue(m_entries, normalizedKeys)
+        != reader.entries.value(normalizedKeys).value) {
+        m_actionError = QStringLiteral("This shortcut changed on disk. Reload before removing it.");
+        emit changed();
+        return false;
+    }
+
+    QList<QByteArray> lines;
+    if (!readRawLines(m_composeFile, &lines, &m_actionError)) {
+        emit changed();
+        return false;
+    }
+    QList<QByteArray> retained;
+    for (const QByteArray &line : lines) {
+        const ParsedEntryLine entry = parseEntryLine(lineContent(line));
+        if (entry.keys.join(QLatin1Char(' ')) == normalizedKeys)
+            continue;
+        retained << line;
+    }
+    QByteArray contents;
+    for (const QByteArray &line : retained)
+        contents += line;
+    if (!writePersonalFile(targetPath, contents, &m_actionError)) {
+        emit changed();
+        return false;
+    }
+    reload();
+    return true;
+}
+
 void Backend::reload()
 {
     ComposeReader reader;
@@ -297,6 +623,7 @@ void Backend::reload()
         row.insert(QStringLiteral("keys"), entry.keys);
         row.insert(QStringLiteral("value"), entry.value);
         row.insert(QStringLiteral("source"), entry.source);
+        row.insert(QStringLiteral("editable"), entry.source == QLatin1String("Personal"));
         row.insert(QStringLiteral("category"), entry.category);
         rows << row;
     }

@@ -5,3 +5,4 @@ TEMPLATE = app
 INCLUDEPATH += ../src
 HEADERS += ../src/backend.h
 SOURCES += omaxcompose_tests.cpp ../src/backend.cpp
+LIBS += -lxkbcommon
