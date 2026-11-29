@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -11,6 +12,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QTimer>
 #include <QVariantMap>
 #include <xkbcommon/xkbcommon.h>
 
@@ -65,8 +67,6 @@ QString localeComposePath()
 QString sourceName(const QString &path)
 {
     const QString clean = QDir::cleanPath(path);
-    if (clean == QDir::home().filePath(QStringLiteral(".XCompose")))
-        return QStringLiteral("Personal");
     if (clean.startsWith(QStringLiteral("/usr/share/omarchy/")))
         return QStringLiteral("Omarchy");
     return QStringLiteral("System");
@@ -177,7 +177,7 @@ QString composeEntryLine(const QString &keys, const QString &value)
 bool validKeys(const QString &keys)
 {
     const QStringList tokens = keys.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
-    if (tokens.isEmpty() || tokens.size() > 16)
+    if (tokens.isEmpty() || tokens.size() > 10)
         return false;
     for (const QString &token : tokens) {
         if (token.contains(QLatin1Char('<')) || token.contains(QLatin1Char('>'))
@@ -245,18 +245,105 @@ struct ParsedEntryLine {
     QString trailingComment;
 };
 
+QStringList sequenceNames(const QString &text)
+{
+    static const QRegularExpression pattern(QStringLiteral(R"(<([^>]+)>)"));
+    QStringList names;
+    auto matches = pattern.globalMatch(text);
+    while (matches.hasNext())
+        names << matches.next().captured(1).trimmed();
+    return names;
+}
+
+QString canonicalSequence(const QStringList &names)
+{
+    if (names.size() > 10)
+        return {};
+    QStringList keysyms;
+    for (const QString &name : names) {
+        const auto keysym = xkb_keysym_from_name(name.toLatin1().constData(), XKB_KEYSYM_NO_FLAGS);
+        if (keysym == XKB_KEY_NoSymbol)
+            return {};
+        keysyms << QString::number(keysym);
+    }
+    return keysyms.join(QLatin1Char(' '));
+}
+
+bool validComposeSequence(const QString &sequence)
+{
+    static const QRegularExpression pattern(QStringLiteral(
+        R"re(^\s*(?:(?:None\s+|!?\s*(?:~?(?:Ctrl|Lock|Caps|Shift|Alt|Meta)\s+)*)?<[^<>]+>\s*)+$)re"));
+    return pattern.match(sequence).hasMatch();
+}
+
+bool validComposeResult(const QString &result)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral(R"re(^\s*(?:"(?:\\.|[^"\\])*"\s*([\w]+)?|([\w]+))\s*(?:#.*)?$)re"));
+    const auto match = pattern.match(result);
+    if (!match.hasMatch())
+        return false;
+    const QString keysym = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
+    return keysym.isEmpty()
+        || xkb_keysym_from_name(keysym.toLatin1().constData(), XKB_KEYSYM_NO_FLAGS) != XKB_KEY_NoSymbol;
+}
+
+QVariantMap sequenceConflict(const QString &oldKeys, const QString &keys,
+                             const QList<ComposeSequenceDefinition> &sequences)
+{
+    const QString normalizedOld = oldKeys.trimmed().simplified();
+    const QString normalizedKeys = keys.trimmed().simplified();
+    const QString canonical = canonicalSequence(normalizedKeys.split(QLatin1Char(' ')));
+    if (canonical.isEmpty())
+        return {};
+
+    const QStringList candidateParts = canonical.split(QLatin1Char(' '));
+    qsizetype oldSequenceIndex = -1;
+    for (qsizetype index = 0; index < sequences.size(); ++index) {
+        if (sequences.at(index).personal && sequences.at(index).names == normalizedOld)
+            oldSequenceIndex = index;
+    }
+    QVariantMap inheritedOverride;
+    for (qsizetype index = 0; index < sequences.size(); ++index) {
+        if (index == oldSequenceIndex)
+            continue;
+        const ComposeSequenceDefinition &entry = sequences.at(index);
+        const QStringList existingParts = entry.canonical.split(QLatin1Char(' '));
+        const bool same = existingParts == candidateParts;
+        if (same) {
+            if (entry.personal) {
+                return {{QStringLiteral("kind"), QStringLiteral("duplicate")},
+                        {QStringLiteral("keys"), entry.names}};
+            }
+            if (inheritedOverride.isEmpty()) {
+                inheritedOverride = {{QStringLiteral("kind"), QStringLiteral("override")},
+                                     {QStringLiteral("keys"), entry.names}};
+            }
+            continue;
+        }
+        const bool prefix = (existingParts.size() < candidateParts.size()
+                             && std::equal(existingParts.cbegin(), existingParts.cend(),
+                                           candidateParts.cbegin()))
+            || (candidateParts.size() < existingParts.size()
+                && std::equal(candidateParts.cbegin(), candidateParts.cend(),
+                              existingParts.cbegin()));
+        if (prefix) {
+            return {{QStringLiteral("kind"), QStringLiteral("overlap")},
+                    {QStringLiteral("keys"), entry.names}};
+        }
+    }
+    return inheritedOverride;
+}
+
 ParsedEntryLine parseEntryLine(const QString &line)
 {
     static const QRegularExpression entryPattern(
         QStringLiteral(R"REGEX(^\s*((?:<[^>]+>\s*)+):\s*"((?:\\.|[^"\\])*)"(\s+#.*)?\s*$)REGEX"));
-    static const QRegularExpression keyPattern(QStringLiteral(R"(<([^>]+)>)"));
     const auto match = entryPattern.match(line);
     ParsedEntryLine entry;
     if (!match.hasMatch())
         return entry;
-    auto keyMatch = keyPattern.globalMatch(match.captured(1));
-    while (keyMatch.hasNext())
-        entry.keys << keyMatch.next().captured(1);
+    entry.keys = sequenceNames(match.captured(1));
     entry.value = unescapeComposeString(match.captured(2));
     entry.trailingComment = match.captured(3);
     return entry;
@@ -315,6 +402,8 @@ public:
     QString personalFile;
     QHash<QString, ComposeEntry> entries;
     QStringList errors;
+    QList<ComposeSequenceDefinition> sequences;
+    bool collectSequences = false;
 
     void readFile(QString path, int depth = 0)
     {
@@ -368,6 +457,19 @@ public:
                 continue;
             }
 
+            if (collectSequences) {
+                const qsizetype separator = line.indexOf(QLatin1Char(':'));
+                if (separator >= 0 && validComposeResult(line.mid(separator + 1))) {
+                    const QString sequence = line.left(separator);
+                    if (validComposeSequence(sequence)) {
+                        const QStringList names = sequenceNames(sequence);
+                        const QString canonical = canonicalSequence(names);
+                        if (!canonical.isEmpty())
+                            sequences << ComposeSequenceDefinition{names.join(QLatin1Char(' ')), canonical,
+                                                                  path == personalFile, lineNumber - 1};
+                    }
+                }
+            }
             const ParsedEntryLine parsed = parseEntryLine(line);
             if (parsed.keys.isEmpty())
                 continue;
@@ -412,9 +514,57 @@ private:
 
 } // namespace
 
-Backend::Backend(QObject *parent, const QString &composeFile)
-    : QObject(parent), m_composeFile(composeFile.isEmpty() ? qEnvironmentVariable("XCOMPOSEFILE", QDir::home().filePath(QStringLiteral(".XCompose"))) : composeFile)
+Backend::Backend(QObject *parent, const QString &composeFile, const QString &omarchyCommand)
+    : QObject(parent),
+      m_composeFile(composeFile.isEmpty()
+                        ? qEnvironmentVariable("XCOMPOSEFILE", QDir::home().filePath(QStringLiteral(".XCompose")))
+                        : composeFile),
+      m_omarchyCommand(omarchyCommand.isEmpty()
+                           ? QStandardPaths::findExecutable(QStringLiteral("omarchy"))
+                           : omarchyCommand),
+      m_applyProcess(new QProcess(this)),
+      m_applyTimeout(new QTimer(this))
 {
+    m_applyTimeout->setSingleShot(true);
+    m_applyTimeout->setInterval(120000);
+    connect(m_applyTimeout, &QTimer::timeout, this, [this] {
+        if (!m_applying)
+            return;
+        m_applying = false;
+        m_applyError = tr("Applying Compose settings timed out.");
+        m_applyProcess->kill();
+        emit changed();
+        emit applyFinished(false);
+    });
+    connect(m_applyProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || !m_applying)
+            return;
+        m_applyTimeout->stop();
+        m_applying = false;
+        m_applyError = tr("Could not start the Omarchy restart command: %1")
+                           .arg(m_applyProcess->errorString());
+        emit changed();
+        emit applyFinished(false);
+    });
+    connect(m_applyProcess, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
+        m_applyTimeout->stop();
+        if (!m_applying)
+            return;
+        m_applying = false;
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            m_applyError.clear();
+            emit changed();
+            emit applyFinished(true);
+            return;
+        }
+        const QString details = QString::fromLocal8Bit(m_applyProcess->readAllStandardError()).trimmed();
+        m_applyError = details.isEmpty()
+            ? tr("The Omarchy restart command failed with exit code %1.").arg(exitCode)
+            : tr("The Omarchy restart command failed: %1").arg(details);
+        emit changed();
+        emit applyFinished(false);
+    });
     reload();
 }
 
@@ -433,11 +583,56 @@ QString Backend::actionError() const
     return m_actionError;
 }
 
+bool Backend::canApply() const
+{
+    return !m_omarchyCommand.isEmpty() && QFileInfo(m_omarchyCommand).isExecutable();
+}
+
+bool Backend::applying() const
+{
+    return m_applying;
+}
+
+QString Backend::applyError() const
+{
+    return m_applyError;
+}
+
+QVariantMap Backend::sequenceConflict(const QString &oldKeys, const QString &keys) const
+{
+    return ::sequenceConflict(oldKeys, keys, m_sequences);
+}
+
+bool Backend::applyChanges()
+{
+    if (m_applying || m_applyProcess->state() != QProcess::NotRunning)
+        return false;
+    if (!canApply()) {
+        m_applyError = tr("Could not find the Omarchy command.");
+        emit changed();
+        emit applyFinished(false);
+        return false;
+    }
+
+    m_applyError.clear();
+    m_applying = true;
+    emit changed();
+    m_applyTimeout->start();
+    m_applyProcess->start(m_omarchyCommand, {QStringLiteral("restart"), QStringLiteral("xcompose")});
+    return true;
+}
+
 bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QString &value)
 {
     m_actionError.clear();
+    m_editConflict = false;
     const QString normalizedOld = oldKeys.trimmed().simplified();
     const QString normalizedKeys = keys.trimmed().simplified();
+    if (normalizedKeys.count(QLatin1Char(' ')) >= 10) {
+        m_actionError = tr("Use at most 10 keys, including Compose.");
+        emit changed();
+        return false;
+    }
     if (value.contains(QChar::Null)) {
         m_actionError = QStringLiteral("Shortcut output cannot contain a null character.");
         emit changed();
@@ -466,12 +661,19 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
     }
 
     ComposeReader reader;
+    reader.collectSequences = normalizedOld != normalizedKeys;
     reader.personalFile = QFileInfo(m_composeFile).canonicalFilePath();
     reader.readFile(m_composeFile);
     QList<QByteArray> lines;
     if (!readRawLines(m_composeFile, &lines, &m_actionError)) {
         emit changed();
         return false;
+    }
+    if (reader.collectSequences) {
+        const QString localePath = lines.isEmpty() ? localeComposePath() : QString();
+        if (!localePath.isEmpty())
+            reader.readFile(localePath);
+        m_sequences = reader.sequences;
     }
     int oldLine = -1;
     int targetLine = -1;
@@ -487,7 +689,8 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
     }
 
     if (!normalizedOld.isEmpty() && oldLine < 0) {
-        m_actionError = QStringLiteral("That personal shortcut no longer exists. Reload and try again.");
+        m_editConflict = true;
+        m_actionError = tr("The original shortcut was removed. Review the file before saving.");
         emit changed();
         return false;
     }
@@ -496,7 +699,8 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
             || reader.entries.value(normalizedOld).source != QLatin1String("Personal")
             || displayedPersonalValue(m_entries, normalizedOld)
                 != reader.entries.value(normalizedOld).value)) {
-        m_actionError = QStringLiteral("This shortcut changed on disk. Reload before editing it.");
+        m_editConflict = true;
+        m_actionError = tr("This shortcut changed on disk. Review the current version before saving.");
         emit changed();
         return false;
     }
@@ -512,14 +716,37 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
         return false;
     }
 
-    const QString newLine = composeEntryLine(normalizedKeys, value);
+    bool moveAfterIncludes = false;
+    if (normalizedOld != normalizedKeys) {
+        const QVariantMap conflict = ::sequenceConflict(normalizedOld, normalizedKeys,
+                                                        reader.sequences);
+        const QString kind = conflict.value(QStringLiteral("kind")).toString();
+        if (kind == QLatin1String("duplicate")) {
+            m_actionError = tr("A personal shortcut already uses those keys.");
+            emit changed();
+            return false;
+        }
+        if (kind == QLatin1String("overlap")) {
+            m_actionError = tr("This sequence overlaps with %1. Use a different sequence.")
+                                .arg(conflict.value(QStringLiteral("keys")).toString());
+            emit changed();
+            return false;
+        }
+        moveAfterIncludes = kind == QLatin1String("override");
+    }
+
+    QString newLine = composeEntryLine(normalizedKeys, value);
+    if (oldLine >= 0 && moveAfterIncludes) {
+        newLine += entryCommentForLine(lineContent(lines.takeAt(oldLine)));
+        oldLine = -1;
+    }
     if (oldLine >= 0) {
         const QByteArray oldEnding = lines.at(oldLine).endsWith("\r\n") ? QByteArray("\r\n")
             : lines.at(oldLine).endsWith('\n') ? QByteArray("\n") : QByteArray();
         lines[oldLine] = (newLine + entryCommentForLine(lineContent(lines.at(oldLine)))).toUtf8()
             + oldEnding;
     } else {
-        if (lines.isEmpty() && !reader.entries.size()) {
+        if (lines.isEmpty() && normalizedOld.isEmpty()) {
             const QString localePath = localeComposePath();
             if (!localePath.isEmpty())
                 lines << QByteArray("include \"%L\"\n");
@@ -541,8 +768,28 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
 
 bool Backend::deleteEntry(const QString &keys)
 {
+    return deleteEntries({keys});
+}
+
+bool Backend::deleteEntries(const QStringList &keys)
+{
     m_actionError.clear();
-    const QString normalizedKeys = keys.trimmed().simplified();
+    QSet<QString> selectedKeys;
+    for (const QString &key : keys) {
+        const QString normalized = key.simplified();
+        if (normalized.isEmpty()) {
+            m_actionError = QStringLiteral("Select at least one personal shortcut to remove.");
+            emit changed();
+            return false;
+        }
+        selectedKeys.insert(normalized);
+    }
+    if (selectedKeys.isEmpty()) {
+        m_actionError = QStringLiteral("Select at least one personal shortcut to remove.");
+        emit changed();
+        return false;
+    }
+
     const QString targetPath = writeTargetPath(m_composeFile);
     if (targetPath.isEmpty()) {
         m_actionError = QStringLiteral("Cannot save through a broken symbolic link.");
@@ -558,20 +805,22 @@ bool Backend::deleteEntry(const QString &keys)
         emit changed();
         return false;
     }
+
     ComposeReader reader;
     reader.personalFile = QFileInfo(m_composeFile).canonicalFilePath();
     reader.readFile(m_composeFile);
-    if (!reader.entries.contains(normalizedKeys)
-        || reader.entries.value(normalizedKeys).source != QLatin1String("Personal")) {
-        m_actionError = QStringLiteral("Only personal shortcuts can be removed.");
-        emit changed();
-        return false;
-    }
-    if (displayedPersonalValue(m_entries, normalizedKeys)
-        != reader.entries.value(normalizedKeys).value) {
-        m_actionError = QStringLiteral("This shortcut changed on disk. Reload before removing it.");
-        emit changed();
-        return false;
+    for (const QString &key : selectedKeys) {
+        const auto entry = reader.entries.constFind(key);
+        if (entry == reader.entries.cend() || entry->source != QLatin1String("Personal")) {
+            m_actionError = QStringLiteral("Only personal shortcuts can be removed.");
+            emit changed();
+            return false;
+        }
+        if (displayedPersonalValue(m_entries, key) != entry->value) {
+            m_actionError = QStringLiteral("A selected shortcut changed on disk. Reload before removing it.");
+            emit changed();
+            return false;
+        }
     }
 
     QList<QByteArray> lines;
@@ -580,11 +829,20 @@ bool Backend::deleteEntry(const QString &keys)
         return false;
     }
     QList<QByteArray> retained;
+    QSet<QString> removed;
     for (const QByteArray &line : lines) {
         const ParsedEntryLine entry = parseEntryLine(lineContent(line));
-        if (entry.keys.join(QLatin1Char(' ')) == normalizedKeys)
+        const QString keys = entry.keys.join(QLatin1Char(' '));
+        if (selectedKeys.contains(keys)) {
+            removed.insert(keys);
             continue;
+        }
         retained << line;
+    }
+    if (removed != selectedKeys) {
+        m_actionError = tr("A shortcut was not found in the personal file. Reload before removing it.");
+        emit changed();
+        return false;
     }
     QByteArray contents;
     for (const QByteArray &line : retained)
@@ -600,9 +858,19 @@ bool Backend::deleteEntry(const QString &keys)
 void Backend::reload()
 {
     ComposeReader reader;
+    reader.collectSequences = true;
     const QString composeFile = m_composeFile;
+    QFile personalFile(composeFile);
+    m_personalFileReadable = !personalFile.exists() || personalFile.open(QIODevice::ReadOnly);
     if (!QFileInfo::exists(composeFile)) {
         m_entries.clear();
+        ComposeReader localeReader;
+        localeReader.collectSequences = true;
+        localeReader.personalFile = QFileInfo(composeFile).canonicalFilePath();
+        const QString localePath = localeComposePath();
+        if (!localePath.isEmpty())
+            localeReader.readFile(localePath);
+        m_sequences = localeReader.sequences;
         m_error = QStringLiteral("Compose file not found: %1").arg(composeFile);
         emit changed();
         return;
@@ -610,6 +878,16 @@ void Backend::reload()
 
     reader.personalFile = QFileInfo(composeFile).canonicalFilePath();
     reader.readFile(composeFile);
+    if (QFileInfo(composeFile).size() == 0) {
+        const QString localePath = localeComposePath();
+        if (!localePath.isEmpty()) {
+            ComposeReader localeReader;
+            localeReader.collectSequences = true;
+            localeReader.personalFile = reader.personalFile;
+            localeReader.readFile(localePath);
+            reader.sequences.append(localeReader.sequences);
+        }
+    }
     QList<ComposeEntry> sortedEntries = reader.entries.values();
     std::sort(sortedEntries.begin(), sortedEntries.end(), [](const ComposeEntry &left,
                                                               const ComposeEntry &right) {
@@ -629,6 +907,7 @@ void Backend::reload()
     }
 
     m_entries = rows;
+    m_sequences = reader.sequences;
     m_error = reader.errors.join(QLatin1Char('\n'));
     emit changed();
 }

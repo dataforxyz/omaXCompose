@@ -1,4 +1,5 @@
 #include <QFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <cstdio>
@@ -22,6 +23,40 @@ private slots:
  }
  void missingFileIsReported() {
   QTemporaryDir dir; Backend backend(nullptr, dir.filePath("missing")); QVERIFY(!backend.error().isEmpty()); QVERIFY(backend.entries().isEmpty());
+ }
+ void appliesComposeChangesThroughOmarchyCommand() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  const QString helper = dir.filePath("omarchy");
+  QFile script(helper); QVERIFY(script.open(QIODevice::WriteOnly));
+  script.write("#!/bin/sh\n[ \"$1\" = restart ] && [ \"$2\" = xcompose ] || exit 2\nexit 0\n");
+  script.close();
+  QVERIFY(script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                               | QFileDevice::ExeOwner));
+
+  Backend backend(nullptr, dir.filePath("Compose"), helper);
+  QVERIFY(backend.canApply());
+  QSignalSpy finished(&backend, &Backend::applyFinished);
+  QVERIFY(finished.isValid());
+  QVERIFY(backend.applyChanges());
+  QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+  QCOMPARE(finished.takeFirst().at(0).toBool(), true);
+  QVERIFY(!backend.applying());
+  QCOMPARE(backend.applyError(), QString());
+
+  QFile failureScript(helper);
+  QVERIFY(failureScript.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  failureScript.write("#!/bin/sh\nexit 7\n");
+  failureScript.close();
+  QVERIFY(backend.applyChanges());
+  QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+  QCOMPARE(finished.takeFirst().at(0).toBool(), false);
+  QVERIFY(!backend.applying());
+  QVERIFY(backend.applyError().contains("exit code 7"));
+
+  Backend unavailable(nullptr, dir.filePath("Compose"), dir.filePath("missing"));
+  QVERIFY(!unavailable.canApply());
+  QVERIFY(!unavailable.applyChanges());
+  QVERIFY(unavailable.applyError().contains("Could not find"));
  }
  void editAddAndDeletePersonalEntries() {
   QTemporaryDir dir; QVERIFY(dir.isValid());
@@ -58,6 +93,150 @@ private slots:
   QVERIFY(!backend.actionError().isEmpty());
   QVERIFY(!backend.deleteEntry("Multi_key missing"));
   QVERIFY(!backend.actionError().isEmpty());
+ }
+
+ void rejectsUnusableLengthsAndPrefixConflicts() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  QFile included(dir.filePath("included"));
+  QVERIFY(included.open(QIODevice::WriteOnly));
+  included.write("<Multi_key> <space> <m> : \"inherited\"\n"
+                 "<Multi_key> <quoteright> <q> : eacute\n"
+                 "<Multi_key> <x> : \"included x\"\n");
+  included.close();
+  QFile compose(dir.filePath("Compose"));
+  QVERIFY(compose.open(QIODevice::WriteOnly));
+  compose.write("include \"included\"\n<Multi_key> <x> : \"personal x\"\n");
+  compose.close();
+  Backend backend(nullptr, compose.fileName());
+  QVERIFY(!backend.saveEntry("", "Multi_key space", "too short"));
+  QVERIFY(backend.actionError().contains("overlaps"));
+  QVERIFY(!backend.saveEntry("", "Multi_key space m z", "too long for prefix"));
+  QVERIFY(backend.actionError().contains("overlaps"));
+  QVERIFY(!backend.saveEntry("", "Multi_key apostrophe", "keysym alias"));
+  QVERIFY(backend.actionError().contains("overlaps"));
+  QVERIFY(!backend.saveEntry("Multi_key x", "Multi_key x y", "shadows an inherited rule"));
+  QVERIFY(backend.actionError().contains("overlaps"));
+  QVERIFY(!backend.saveEntry("", "Multi_key a b c d e f g h i j", "too many keys"));
+  QVERIFY(backend.actionError().contains("at most 10"));
+  QVERIFY(backend.saveEntry("", "Multi_key a b c d e f g h i", "10 keys"));
+ }
+
+ void reportsLiveSequenceConflictsBeforeSave() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  QFile included(dir.filePath("included"));
+  QVERIFY(included.open(QIODevice::WriteOnly));
+  included.write("<Multi_key> <space> <m> : \"inherited\"\n"
+                 "<Multi_key> <quoteright> <q> : eacute\n"
+                 "<Multi_key> <x> : \"inherited x\"\n");
+  included.close();
+  QFile compose(dir.filePath("Compose"));
+  QVERIFY(compose.open(QIODevice::WriteOnly));
+  compose.write("include \"included\"\n"
+                "<Multi_key> <x> : \"personal x\"\n"
+                "<Multi_key> <n> : \"personal n\"\n");
+  compose.close();
+  Backend backend(nullptr, compose.fileName());
+
+  QVariantMap overlap = backend.sequenceConflict({}, "Multi_key space");
+  QCOMPARE(overlap.value("kind").toString(), QStringLiteral("overlap"));
+  QCOMPARE(overlap.value("keys").toString(), QStringLiteral("Multi_key space m"));
+
+  QVariantMap alias = backend.sequenceConflict({}, "Multi_key apostrophe");
+  QCOMPARE(alias.value("kind").toString(), QStringLiteral("overlap"));
+  QCOMPARE(alias.value("keys").toString(), QStringLiteral("Multi_key quoteright q"));
+
+  QVariantMap duplicate = backend.sequenceConflict({}, "Multi_key n");
+  QCOMPARE(duplicate.value("kind").toString(), QStringLiteral("duplicate"));
+  QCOMPARE(duplicate.value("keys").toString(), QStringLiteral("Multi_key n"));
+
+  QVariantMap inheritedOverride = backend.sequenceConflict("Multi_key x", "Multi_key x");
+  QCOMPARE(inheritedOverride.value("kind").toString(), QStringLiteral("override"));
+  QCOMPARE(inheritedOverride.value("keys").toString(), QStringLiteral("Multi_key x"));
+
+  QVariantMap exposedInherited = backend.sequenceConflict("Multi_key x", "Multi_key x y");
+  QCOMPARE(exposedInherited.value("kind").toString(), QStringLiteral("overlap"));
+  QCOMPARE(exposedInherited.value("keys").toString(), QStringLiteral("Multi_key x"));
+ }
+
+ void ignoresMalformedResultsAndRefreshesConflictCacheOnSave() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  QFile file(dir.filePath("Compose"));
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write("<Multi_key> <x> <y> : garbage\n"
+             "garbage <Multi_key> <x> <y> : \"invalid prefix\"\n"
+             "<Multi_key> <x> <a> <b> <c> <d> <e> <f> <g> <h> <i> : \"too many keys\"\n");
+  file.close();
+  Backend backend(nullptr, file.fileName());
+  QVERIFY(backend.sequenceConflict("", "Multi_key x").isEmpty());
+  QVERIFY(backend.saveEntry("", "Multi_key x", "works"));
+
+  QVERIFY(file.open(QIODevice::Append));
+  file.write("<Multi_key> <z> <a> : \"added outside the app\"\n");
+  file.close();
+  QVERIFY(backend.sequenceConflict("", "Multi_key z").isEmpty());
+  QVERIFY(!backend.saveEntry("", "Multi_key z", "would conflict"));
+  QCOMPARE(backend.sequenceConflict("", "Multi_key z").value("kind").toString(), QString("overlap"));
+ }
+
+ void homeComposeIncludedByAlternateFileIsReadOnly() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  const QByteArray previousHome = qgetenv("HOME");
+  const auto restore = qScopeGuard([&] {
+      if (previousHome.isNull())
+          qunsetenv("HOME");
+      else
+          qputenv("HOME", previousHome);
+  });
+  qputenv("HOME", dir.path().toUtf8());
+  QFile included(dir.filePath(".XCompose"));
+  QVERIFY(included.open(QIODevice::WriteOnly));
+  const QByteArray entry = "<Multi_key> <x> : \"inherited\"\n";
+  included.write(entry);
+  included.close();
+  QFile compose(dir.filePath("Alternate"));
+  QVERIFY(compose.open(QIODevice::WriteOnly));
+  compose.write("include \"%H/.XCompose\"\n");
+  compose.close();
+  Backend backend(nullptr, compose.fileName());
+  QCOMPARE(backend.entries().size(), 1);
+  QVERIFY(!backend.entries().first().toMap().value("editable").toBool());
+  QVERIFY(!backend.deleteEntry("Multi_key x"));
+  QVERIFY(included.open(QIODevice::ReadOnly));
+  QCOMPARE(included.readAll(), entry);
+ }
+
+ void deletesPersonalShortcutsAsOneBatch() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  QFile included(dir.filePath("included"));
+  QVERIFY(included.open(QIODevice::WriteOnly));
+  included.write("<Multi_key> <s> : \"system\"\n");
+  included.close();
+
+  const QString path = dir.filePath("Compose");
+  QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write("include \"included\"\n# keep this note\n"
+             "<Multi_key> <a> : \"first\"\n"
+             "<Multi_key> <b> : \"second\"\n"
+             "<Multi_key> <c> : \"third\"\n");
+  file.close();
+  Backend backend(nullptr, path);
+
+  QVERIFY(!backend.deleteEntries({"Multi_key a", "Multi_key s"}));
+  QVERIFY(!backend.actionError().isEmpty());
+  QCOMPARE(backend.entries().size(), 4);
+
+  QVERIFY(backend.deleteEntries({"Multi_key a", "Multi_key c"}));
+  QCOMPARE(backend.entries().size(), 2);
+  QFile saved(path); QVERIFY(saved.open(QIODevice::ReadOnly));
+  const QByteArray contents = saved.readAll();
+  QVERIFY(contents.contains("include \"included\""));
+  QVERIFY(contents.contains("# keep this note"));
+  QVERIFY(!contents.contains("<Multi_key> <a>"));
+  QVERIFY(contents.contains("<Multi_key> <b>"));
+  QVERIFY(!contents.contains("<Multi_key> <c>"));
+  QCOMPARE(backend.entries().at(0).toMap().value("source").toString(), QString("Personal"));
+  QCOMPARE(backend.entries().at(1).toMap().value("source").toString(), QString("System"));
+  QVERIFY(!backend.deleteEntries({}));
  }
 
  void writesLinesAcceptedByLibxkbcommon() {

@@ -1,7 +1,7 @@
 pkgname=omaxcompose
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
-pkgdesc="Browse XCompose shortcuts on Omarchy"
+pkgdesc="Edit XCompose shortcuts on Omarchy"
 url="https://github.com/dataforxyz/omaXCompose"
 arch=(x86_64 aarch64)
 license=(MIT)

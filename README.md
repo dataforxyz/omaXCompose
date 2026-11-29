@@ -1,45 +1,67 @@
 # OmaXCompose
 
-![OmaXCompose showing a selected personal shortcut and its output](docs/screenshot.png)
+**Turn Compose-key sequences into the text you type often.** OmaXCompose is a native desktop editor for personal XCompose shortcuts on Omarchy. Keep email addresses, symbols, and phrases a few keystrokes away.
 
-OmaXCompose is a desktop editor for personal XCompose shortcuts on Omarchy. Search by key sequence or output, inspect shortcuts from included files, and create, edit, or delete your own.
+![OmaXCompose showing personal shortcuts and the selected shortcut's editor](docs/screenshot.png)
 
-## Manage shortcuts
+## Install on Omarchy
 
-- Choose **New shortcut** to add a sequence. Enter space-separated XCompose key names such as `Multi_key space m`, then enter the text you want it to insert.
-- Select a personal shortcut to see its full output, then choose **Edit** or **Delete**. Deletion asks for confirmation.
-- Use **Omarchy**, **System**, or **All shortcuts** to browse definitions in included files. Edits are saved to your personal file, selected by `$XCOMPOSEFILE` or `~/.XCompose`.
-- After saving a change, run `omarchy restart xcompose` on Omarchy to apply it to input applications. Use **Reload** in OmaXCompose to pick up changes made elsewhere.
-
-`Multi_key` is the Compose key. On Omarchy with Caps Lock configured as Compose, press and release Caps Lock, then press Space and M to type the example shortcut.
-
-![Editing the key sequence and output of a personal shortcut](docs/edit-shortcut.png)
-
-![Confirmation before deleting a personal shortcut](docs/delete-shortcut.png)
-
-## Install
-
-On Omarchy or Arch Linux, with Git and `base-devel` installed, run:
+With Git and Arch's `base-devel` installed, run:
 
 ```sh
 git clone https://github.com/dataforxyz/omaXCompose.git
 cd omaXCompose
-./bin/install
+./install.sh
 ```
 
-The installer uses `makepkg` to build the Arch package and prompts for sudo to install dependencies and the package. Open **OmaXCompose** from the Omarchy app launcher (`Super+Space`) or run `omaxcompose` from a terminal.
+The installer builds a native Arch package, prompts for sudo to install missing dependencies and the package, and adds **OmaXCompose** to the app launcher. Open it with **Super+Space** or run `omaxcompose` from a terminal. The same installer works on Arch Linux.
 
-To try it without installing the package, run `bin/build` and then `build/omaxcompose` once the dependencies listed in `pkgbuild/PKGBUILD` are available. Run `bin/test` to check parsing and edits.
+To update, run `git pull --ff-only` followed by `./install.sh` from the clone. To uninstall, run `sudo pacman -R omaxcompose`. Your Compose file is separate from the package and stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
+
+## Make your first shortcut
+
+1. Choose **New shortcut**, click **Record sequence**, and press the keys that follow Compose. Compose is already included. Choose **Done** when you’re finished, or use **Add key** to pick keys from a list.
+2. Enter what the shortcut should insert in **Output text**, then choose **Save shortcut**.
+3. Choose **Apply now** to restart XCompose on Omarchy. Choose **Later** to keep editing and apply your saved changes together.
+
+For example, set **Compose → Space → m** to insert an email address. If Caps Lock is your Compose key, press and release Caps Lock, then press Space and M to use the shortcut.
+
+## Find and edit shortcuts
+
+- **Search** by sequence, output, or both. A single space in **Keys** finds the Space key. In **Output**, it finds a literal space in the inserted text.
+- **Edit** a personal shortcut by selecting its row. Click a key and press its replacement, or type directly in the output field. Open **More** to remove a key or enter raw names such as `Multi_key space m`.
+- **Check conflicts** as you edit. Save checks the current file and rejects duplicate personal definitions and overlapping sequences. An exact match with an included shortcut warns you that saving creates a personal override.
+- **Delete in bulk** by Ctrl-clicking individual rows or Shift-clicking a range, then choosing **Delete**. Shift-click **Delete** or press **Shift+Delete** to skip confirmation.
+- **Browse sources** using **Personal**, **Omarchy**, **System**, and **All shortcuts**. Included definitions are read-only. Personal changes go to `$XCOMPOSEFILE` or `~/.XCompose`.
+
+![Replacing a key in an existing shortcut](docs/edit-shortcut.png)
+
+If a shortcut changes on disk while you’re editing it, OmaXCompose lets you review the disk version and decide whether to keep your draft. Use **Reload** to pick up changes made elsewhere.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
-| Ctrl+F | Search |
+| Ctrl+F | Focus search |
 | Ctrl+N | Create a shortcut |
-| Ctrl+S | Save the current shortcut |
-| Escape | Clear search, cancel editing, or close a dialog |
-| ? | Show keyboard shortcuts while browsing |
-| Q | Quit when search is not focused |
+| Ctrl+S | Save or review the current draft |
+| Enter | Focus the selected shortcut’s output when browsing the list |
+| Shift+Up / Shift+Down | Extend the selection in the shortcut list |
+| Delete | Confirm deletion of the selected personal shortcuts |
+| Shift+Delete | Delete the selected personal shortcuts immediately |
+| Backspace | Remove the last key while recording a sequence |
+| Esc | Stop capture, cancel editing, or clear search |
+| ? | Open keyboard help when browsing |
+| Q | Quit when browsing outside a text field |
 
-The app follows the active Omarchy accent and window rounding.
+## Build and test
+
+The Qt Quick interface follows Omarchy’s accent color and window rounding. It uses libxkbcommon to validate key names and writes personal Compose changes atomically.
+
+```sh
+./bin/build
+./build/omaxcompose
+./bin/test
+```
+
+Build dependencies are listed in [pkgbuild/PKGBUILD](pkgbuild/PKGBUILD). The app is [MIT licensed](LICENSE).
