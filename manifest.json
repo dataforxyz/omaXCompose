@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "omaxcompose",
+  "name": "OmaXCompose",
+  "version": "0.3.0",
+  "homepage": "https://github.com/dataforxyz/omaXCompose",
+  "description": "Open the personal XCompose shortcut editor.",
+  "kinds": ["bar-widget"],
+  "activation": "on-demand",
+  "entryPoints": {
+    "barWidget": "plugin/BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "OmaXCompose",
+    "defaultSection": "tray",
+    "allowMultiple": false
+  }
+}

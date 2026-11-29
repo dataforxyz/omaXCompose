@@ -4,15 +4,14 @@
 
 ## Quick install
 
-On Omarchy, run this from your regular user account with Git and Arch’s `base-devel` installed.
+On Omarchy Quattro, run this from your regular user account with Arch’s `base-devel` installed.
 
 ```sh
-git clone https://github.com/dataforxyz/omaXCompose.git
-cd omaXCompose
-./install.sh
+omarchy plugin add https://github.com/dataforxyz/omaXCompose.git --enable &&
+  "$HOME/.config/omarchy/plugins/omaxcompose/install.sh"
 ```
 
-Open **OmaXCompose** from **Super+Space** or run `omaxcompose` in a terminal.
+The first command adds an **OmaXCompose** button to Omarchy’s bar tray. The second builds and installs the desktop app. Open it from the tray or **Super+Space**, or run `omaxcompose` in a terminal.
 
 [Install, update, and uninstall details](#install-update-and-uninstall)
 
@@ -56,7 +55,22 @@ If a shortcut changes on disk while you’re editing it, OmaXCompose lets you re
 
 ## Install, update, and uninstall
 
-The installer builds an Arch package and adds OmaXCompose to the app launcher. It prompts for sudo to install dependencies and the package. The same installer works on Arch Linux.
+To update the plugin and rebuild the app, run:
+
+```sh
+omarchy plugin update omaxcompose &&
+  "$HOME/.config/omarchy/plugins/omaxcompose/install.sh"
+```
+
+To install the desktop app manually on Omarchy or Arch Linux, run:
+
+```sh
+git clone https://github.com/dataforxyz/omaXCompose.git
+cd omaXCompose
+./install.sh
+```
+
+The installer builds an Arch package and adds OmaXCompose to the app launcher. It prompts for sudo to install dependencies and the package.
 
 To update an existing clone, run:
 
@@ -65,7 +79,7 @@ git pull --ff-only
 ./install.sh
 ```
 
-To uninstall, run `sudo pacman -R omaxcompose`. Your Compose file stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
+To remove the tray button, run `omarchy plugin remove omaxcompose`. To uninstall the app, run `sudo pacman -R omaxcompose`. Your Compose file stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
 
 ## Build and test
 
