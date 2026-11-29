@@ -2,11 +2,9 @@
 
 **Turn Compose-key sequences into the text you type often.** OmaXCompose is a native desktop editor for personal XCompose shortcuts on Omarchy. Keep email addresses, symbols, and phrases a few keystrokes away.
 
-![OmaXCompose showing personal shortcuts and the selected shortcut's editor](docs/screenshot.png)
+## Quick install
 
-## Install on Omarchy
-
-With Git and Arch's `base-devel` installed, run:
+On Omarchy, run this from your regular user account with Git and Arch’s `base-devel` installed.
 
 ```sh
 git clone https://github.com/dataforxyz/omaXCompose.git
@@ -14,9 +12,11 @@ cd omaXCompose
 ./install.sh
 ```
 
-The installer builds a native Arch package, prompts for sudo to install missing dependencies and the package, and adds **OmaXCompose** to the app launcher. Open it with **Super+Space** or run `omaxcompose` from a terminal. The same installer works on Arch Linux.
+Open **OmaXCompose** from **Super+Space** or run `omaxcompose` in a terminal.
 
-To update, run `git pull --ff-only` followed by `./install.sh` from the clone. To uninstall, run `sudo pacman -R omaxcompose`. Your Compose file is separate from the package and stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
+[Install, update, and uninstall details](#install-update-and-uninstall)
+
+![OmaXCompose showing personal shortcuts and the selected shortcut's editor](docs/screenshot.png)
 
 ## Make your first shortcut
 
@@ -53,6 +53,19 @@ If a shortcut changes on disk while you’re editing it, OmaXCompose lets you re
 | Esc | Stop capture, cancel editing, or clear search |
 | ? | Open keyboard help when browsing |
 | Q | Quit when browsing outside a text field |
+
+## Install, update, and uninstall
+
+The installer builds an Arch package and adds OmaXCompose to the app launcher. It prompts for sudo to install dependencies and the package. The same installer works on Arch Linux.
+
+To update an existing clone, run:
+
+```sh
+git pull --ff-only
+./install.sh
+```
+
+To uninstall, run `sudo pacman -R omaxcompose`. Your Compose file stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
 
 ## Build and test
 
