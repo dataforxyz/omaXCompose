@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if command -v omaxcompose >/dev/null 2>&1; then
-    exec omaxcompose
+if [ -x /usr/bin/omaxcompose ]; then
+    exec /usr/bin/omaxcompose
 fi
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

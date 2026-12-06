@@ -20,6 +20,7 @@ ApplicationWindow {
 
     readonly property color panelColor: "#182022"
     readonly property color borderColor: "#303d40"
+    readonly property int toolbarHeight: 32
     readonly property int dialogButtonHeight: 40
     readonly property color mutedColor: "#aebebf"
     property string sourceFilter: "Personal"
@@ -34,6 +35,7 @@ ApplicationWindow {
     property bool diskReviewPending: false
     readonly property bool browsingEnabled: !editing && !keyCapture.active
     property string beforeRecording: ""
+    property bool confirmRepeatedCompose: false
     property bool wasEditingBeforeRecording: false
     property string originalKeys: ""
     property string sequenceText: ""
@@ -193,13 +195,24 @@ ApplicationWindow {
 
     Connections {
         target: keyCapture
+        function onChanged() {
+            if (!keyCapture.active)
+                win.confirmRepeatedCompose = false
+        }
         function onKeyCaptured(keysym) {
             if (win.selectedKey >= 0) {
                 keyCapture.active = false
-            } else if (keysym === "BackSpace") {
-                if (win.sequenceKeys.length > 1)
-                    win.removeKey()
-                return
+            } else {
+                if (keysym === "Multi_key" && win.sequenceText === "Multi_key" && !win.confirmRepeatedCompose) {
+                    win.confirmRepeatedCompose = true
+                    return
+                }
+                win.confirmRepeatedCompose = false
+                if (keysym === "BackSpace") {
+                    if (win.sequenceKeys.length > 1)
+                        win.removeKey()
+                    return
+                }
             }
             win.putKey(keysym)
         }
@@ -539,8 +552,8 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: win.height < 600 ? 16 : 24
-        spacing: win.height < 600 ? 10 : 16
+        anchors.margins: 14
+        spacing: 8
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -548,21 +561,23 @@ ApplicationWindow {
             Layout.fillWidth: true
             spacing: 8
 
-            ColumnLayout {
+            Label {
                 Layout.fillWidth: true
-                spacing: 4
-
-                Label { text: "OmaXCompose"; font.pixelSize: 28; font.bold: true }
-                Muted { text: qsTr("Manage your Compose key shortcuts"); font.pixelSize: 14 }
+                text: "OmaXCompose"
+                font.pixelSize: 20
+                font.bold: true
             }
-            Item { Layout.fillWidth: true }
             ToolButton {
+                Layout.preferredHeight: win.toolbarHeight
+                Layout.preferredWidth: win.toolbarHeight
+                padding: 0
                 text: "?"
                 Accessible.name: qsTr("Keyboard shortcuts")
                 enabled: !keyCapture.active
                 onClicked: help.open()
             }
             SecondaryButton {
+                Layout.preferredHeight: win.toolbarHeight
                 text: qsTr("Reload")
                 enabled: win.browsingEnabled
                 onClicked: {
@@ -571,6 +586,7 @@ ApplicationWindow {
                 }
             }
             PrimaryButton {
+                Layout.preferredHeight: win.toolbarHeight
                 text: qsTr("New shortcut")
                 enabled: win.browsingEnabled
                 onClicked: win.startEditing(null)
@@ -579,7 +595,7 @@ ApplicationWindow {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: win.width < 900 ? 7 : 12
+            spacing: 6
 
             Repeater {
                 model: ["Personal", "Omarchy", "System", "All"]
@@ -587,7 +603,8 @@ ApplicationWindow {
                 delegate: SecondaryButton {
                     required property string modelData
                     Layout.minimumWidth: 0
-                    Layout.preferredWidth: win.width < 900 ? (modelData === "All" ? 96 : 76) : implicitWidth
+                    Layout.preferredHeight: win.toolbarHeight
+                    Layout.preferredWidth: implicitWidth
                     id: sourceButton
                     text: win.sourceLabel(modelData)
                     leftPadding: 8
@@ -609,9 +626,9 @@ ApplicationWindow {
             }
             TextField {
                 id: search
-                Layout.preferredHeight: win.height < 600 ? 40 : implicitHeight
-                topPadding: win.height < 600 ? 8 : 16
-                bottomPadding: topPadding
+                Layout.preferredHeight: win.toolbarHeight
+                topPadding: 5
+                bottomPadding: 5
                 Layout.fillWidth: true
                 Layout.minimumWidth: 138
                 placeholderText: win.searchMode === "Keys" ? qsTr("Search keys")
@@ -646,7 +663,7 @@ ApplicationWindow {
                         autoExclusive: true
                         checked: win.searchMode === modelData.value
                         horizontalPadding: 10
-                        Layout.preferredHeight: 40
+                        Layout.preferredHeight: win.toolbarHeight
                         Layout.minimumWidth: 0
                         Layout.preferredWidth: win.width < 900 ? (modelData.value === "Output" ? 64 : 48) : implicitWidth
                         topInset: 0
@@ -1022,6 +1039,25 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                            Popup {
+                                parent: keyStrip
+                                y: -height - 4
+                                width: keyStrip.width
+                                padding: 10
+                                popupType: Popup.Item
+                                closePolicy: Popup.NoAutoClose
+                                visible: win.confirmRepeatedCompose && keyCapture.active && win.selectedKey < 0
+                                background: Rectangle {
+                                    color: win.panelColor
+                                    border.color: theme.accent
+                                    radius: theme.radius
+                                }
+                                contentItem: Label {
+                                    text: qsTr("Did you mean to use Compose twice? Press Compose again to add it, or press the next key to continue.")
+                                    wrapMode: Text.WordWrap
+                                    Accessible.role: Accessible.AlertMessage
+                                }
+                            }
                             Muted {
                                 Layout.fillWidth: true
                                 visible: win.height >= 600 || keyCapture.active
@@ -1248,8 +1284,8 @@ ApplicationWindow {
             }
             SecondaryButton {
                 text: win.appliedRevision !== win.composeRevision ? qsTr("Apply changes") : qsTr("Apply to XCompose")
-                visible: backend.canApply && !applyPrompt.visible
-                enabled: !win.editing && !keyCapture.active
+                Layout.preferredHeight: win.toolbarHeight
+                visible: backend.canApply && !applyPrompt.visible && win.browsingEnabled
                 onClicked: applyPrompt.open()
             }
         }

@@ -25,6 +25,8 @@ The first command adds an **OmaXCompose** button to Omarchy’s bar tray. The se
 
 For example, set **Compose → Space → m** to insert an email address. If Caps Lock is your Compose key, press and release Caps Lock, then press Space and M to use the shortcut.
 
+If you press Compose while recording the first key, OmaXCompose asks whether you meant to use Compose twice. Press Compose again to confirm, or press the next key to keep recording with one Compose key.
+
 ## Find and edit shortcuts
 
 - **Search** by sequence, output, or both. A single space in **Keys** finds the Space key. In **Output**, it finds a literal space in the inserted text.

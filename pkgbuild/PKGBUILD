@@ -1,5 +1,5 @@
 pkgname=omaxcompose
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Edit XCompose shortcuts on Omarchy"
 url="https://github.com/dataforxyz/omaXCompose"

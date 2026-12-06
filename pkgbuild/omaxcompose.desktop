@@ -2,7 +2,7 @@
 Type=Application
 Name=OmaXCompose
 Comment=Browse your compose key shortcuts
-Exec=omaxcompose
+Exec=/usr/bin/omaxcompose
 Icon=omaxcompose
 Terminal=false
 Categories=Utility;

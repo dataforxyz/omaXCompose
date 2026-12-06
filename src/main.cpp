@@ -9,7 +9,7 @@
 #include "translator.h"
 int main(int argc, char *argv[]) {
  QGuiApplication app(argc, argv);
- app.setApplicationName("OmaXCompose"); app.setApplicationVersion("0.3.0");
+ app.setApplicationName("OmaXCompose"); app.setApplicationVersion("0.3.1");
  app.setDesktopFileName("omaxcompose"); app.setWindowIcon(QIcon::fromTheme("omaxcompose"));
  QQuickStyle::setStyle("Material");
  Translator translator; app.installTranslator(&translator); Theme theme; Backend backend; KeyCapture keyCapture;

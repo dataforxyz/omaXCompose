@@ -23,6 +23,7 @@ QString fallbackKeysym(const QKeyEvent *event)
 {
     static const QMap<int, QString> specialKeys = {
         {Qt::Key_Space, QStringLiteral("space")},
+        {Qt::Key_Multi_key, QStringLiteral("Multi_key")},
         {Qt::Key_Return, QStringLiteral("Return")},
         {Qt::Key_Enter, QStringLiteral("KP_Enter")},
         {Qt::Key_Tab, QStringLiteral("Tab")},
