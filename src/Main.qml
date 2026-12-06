@@ -2,14 +2,15 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtCore
 
 ApplicationWindow {
     id: win
 
     width: 1060
     height: 690
-    minimumWidth: 780
-    minimumHeight: 540
+    minimumWidth: 420
+    minimumHeight: 460
     visible: true
     title: "OmaXCompose"
     color: "#111618"
@@ -23,6 +24,7 @@ ApplicationWindow {
     readonly property int toolbarHeight: 32
     readonly property int dialogButtonHeight: 40
     readonly property color mutedColor: "#aebebf"
+    readonly property color foregroundColor: "#eef4f5"
     property string sourceFilter: "Personal"
     property string searchMode: "All"
     property string selectedKeys: ""
@@ -30,6 +32,9 @@ ApplicationWindow {
     property string selectionAnchor: ""
     property bool editing: false
     property bool creating: false
+    property bool showShortcutPane: false
+    readonly property bool narrowLayout: width < 740
+    readonly property bool compactInspector: narrowLayout && (editing || (showShortcutPane && !!singleSelected))
     property bool loadingDraft: false
     property bool applyOfferShown: false
     property bool diskReviewPending: false
@@ -77,9 +82,45 @@ ApplicationWindow {
         && selectedEntries.every(entry => entry.editable)
     readonly property bool canDeleteFromKeyboard: canDeleteSelection
         && !editing && !dialogOpen && list.activeFocus
-    readonly property bool dialogOpen: discard.visible || confirmDelete.visible || diskReview.visible || help.visible
+    readonly property bool dialogOpen: discard.visible || confirmDelete.visible || diskReview.visible || help.visible || preferences.visible
     readonly property bool dirty: editing
         && (sequenceKeys.join(" ") !== (originalKeys || "Multi_key") || replacement.text !== replacement.initialText)
+    readonly property bool autoSaveReady: settings.autoSave && active && dirty && !loadingDraft
+        && !keyCapture.active && !dialogOpen && !diskReviewPending && !formError
+        && !keyActions.visible && !keyPicker.popup.visible && !conflictText
+        && sequenceKeys.length > 0 && (sequenceKeys.join(" ") !== "Multi_key" || originalKeys === "Multi_key")
+        && replacement.text.length > 0
+
+    Settings {
+        id: settings
+        property bool autoSave: false
+        property bool autoApply: false
+    }
+
+    Timer {
+        id: saveDelay
+        interval: 1500
+        onTriggered: {
+            if (win.autoSaveReady)
+                win.save(true)
+        }
+    }
+    onAutoSaveReadyChanged: {
+        if (autoSaveReady)
+            saveDelay.restart()
+        else
+            saveDelay.stop()
+    }
+
+    Timer {
+        id: applyDelay
+        interval: 500
+        onTriggered: {
+            if (settings.autoApply && backend.canApply && !backend.applying
+                && win.composeRevision !== win.appliedRevision)
+                win.applySavedChanges()
+        }
+    }
     readonly property var filteredEntries: {
         const input = search.text.toLowerCase()
         const query = input.trim() || input
@@ -109,6 +150,7 @@ ApplicationWindow {
     readonly property var singleSelected: selectedEntries.length === 1 ? selectedEntries[0] : null
 
     function clearSelection() {
+        showShortcutPane = false
         selection = []
         selectedKeys = ""
         selectionAnchor = ""
@@ -230,7 +272,10 @@ ApplicationWindow {
                 }
             } else {
                 win.notice = qsTr("XCompose restart failed")
+                applyPrompt.open()
             }
+            if (success && settings.autoApply && win.appliedRevision !== win.composeRevision)
+                applyDelay.restart()
         }
     }
 
@@ -247,10 +292,21 @@ ApplicationWindow {
     function composeChanged(message) {
         composeRevision++
         notice = backend.canApply ? message : qsTr("%1. Restart your input method to apply.").arg(message)
+        if (backend.canApply && settings.autoApply) {
+            if (!backend.applying)
+                applyDelay.restart()
+            return
+        }
         if (backend.canApply && !applyOfferShown) {
             applyOfferShown = true
             applyPrompt.open()
         }
+    }
+
+    function applySavedChanges() {
+        notice = qsTr("Restarting XCompose…")
+        applyingRevision = composeRevision
+        backend.applyChanges()
     }
 
     onEditingChanged: {
@@ -304,18 +360,33 @@ ApplicationWindow {
     }
 
     function startEditing(entry) {
+        showShortcutPane = true
         if (entry) {
-            replacement.forceActiveFocus()
+            if (entry.editable)
+                replacement.forceActiveFocus()
             return
         }
         creating = true
         editing = true
         clearSelection()
+        showShortcutPane = true
         loadDraft(null)
         Qt.callLater(() => recordButton.forceActiveFocus())
     }
 
+    function backToList() {
+        if (keyCapture.active)
+            finishRecording()
+        if (dirty) {
+            discard.open()
+            return
+        }
+        endEditing()
+    }
+
     function endEditing() {
+        if (narrowLayout)
+            showShortcutPane = false
         keyCapture.active = false
         editing = false
         creating = false
@@ -324,7 +395,7 @@ ApplicationWindow {
         list.forceActiveFocus()
     }
 
-    function save() {
+    function save(automatic = false) {
         if (diskReviewPending) {
             reviewDiskVersion()
             if (diskReviewPending)
@@ -356,8 +427,17 @@ ApplicationWindow {
         } else {
             clearSelection()
         }
-        endEditing()
-        composeChanged(index >= 0 ? qsTr("Shortcut saved") : qsTr("Shortcut saved outside the current filter"))
+        if (automatic && index >= 0) {
+            showShortcutPane = true
+            originalKeys = keys
+            replacement.initialText = replacement.text
+            creating = false
+            editing = false
+        } else {
+            endEditing()
+        }
+        composeChanged(index < 0 ? qsTr("Shortcut saved outside the current filter")
+            : automatic ? qsTr("Shortcut autosaved") : qsTr("Shortcut saved"))
     }
 
     function reviewDiskVersion() {
@@ -381,6 +461,8 @@ ApplicationWindow {
     onSequenceTextChanged: {
         if (!loadingDraft && !diskReviewPending)
             formError = ""
+        if (autoSaveReady)
+            saveDelay.restart()
     }
 
     function askDelete() {
@@ -421,7 +503,14 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "Ctrl+F"; enabled: win.browsingEnabled && !win.dialogOpen; onActivated: search.forceActiveFocus() }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: win.browsingEnabled && !win.dialogOpen
+        onActivated: {
+            win.showShortcutPane = false
+            search.forceActiveFocus()
+        }
+    }
     Shortcut { sequence: "Ctrl+N"; enabled: win.browsingEnabled && !win.dialogOpen; onActivated: win.startEditing(null) }
     Shortcut { sequence: "Ctrl+S"; enabled: win.dirty && !win.dialogOpen && !keyCapture.active; onActivated: win.save() }
     Shortcut {
@@ -447,6 +536,8 @@ ApplicationWindow {
                 discard.open()
             else if (win.editing)
                 win.endEditing()
+            else if (win.compactInspector)
+                win.backToList()
             else if (search.text)
                 search.clear()
             else if (search.activeFocus)
@@ -562,11 +653,19 @@ ApplicationWindow {
             spacing: 8
 
             Label {
+                visible: !win.compactInspector
                 Layout.fillWidth: true
                 text: "OmaXCompose"
-                font.pixelSize: 20
+                font.pixelSize: win.narrowLayout ? 17 : 20
                 font.bold: true
             }
+            SecondaryButton {
+                visible: win.compactInspector
+                Layout.preferredHeight: win.toolbarHeight
+                text: qsTr("Back to list")
+                onClicked: win.backToList()
+            }
+            Item { visible: win.compactInspector; Layout.fillWidth: true }
             ToolButton {
                 Layout.preferredHeight: win.toolbarHeight
                 Layout.preferredWidth: win.toolbarHeight
@@ -578,7 +677,14 @@ ApplicationWindow {
             }
             SecondaryButton {
                 Layout.preferredHeight: win.toolbarHeight
+                text: qsTr("Settings")
+                enabled: !keyCapture.active
+                onClicked: preferences.open()
+            }
+            SecondaryButton {
+                Layout.preferredHeight: win.toolbarHeight
                 text: qsTr("Reload")
+                visible: !win.narrowLayout
                 enabled: win.browsingEnabled
                 onClicked: {
                     win.notice = ""
@@ -588,40 +694,64 @@ ApplicationWindow {
             PrimaryButton {
                 Layout.preferredHeight: win.toolbarHeight
                 text: qsTr("New shortcut")
+                leftPadding: 10
+                rightPadding: 10
+                visible: !win.compactInspector
                 enabled: win.browsingEnabled
                 onClicked: win.startEditing(null)
             }
         }
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 6
+            visible: !win.compactInspector
+            columns: win.narrowLayout ? 2 : 3
+            columnSpacing: 6
+            rowSpacing: 6
 
-            Repeater {
-                model: ["Personal", "Omarchy", "System", "All"]
+            RowLayout {
+                Layout.columnSpan: win.narrowLayout ? 2 : 1
+                spacing: 6
+                Repeater {
+                    model: ["Personal", "Omarchy", "System", "All"]
 
-                delegate: SecondaryButton {
-                    required property string modelData
-                    Layout.minimumWidth: 0
+                    delegate: SecondaryButton {
+                        required property string modelData
+                        Layout.minimumWidth: 0
+                        Layout.preferredHeight: win.toolbarHeight
+                        Layout.preferredWidth: implicitWidth
+                        id: sourceButton
+                        text: win.narrowLayout && modelData === "All" ? qsTr("All sources") : win.sourceLabel(modelData)
+                        leftPadding: win.narrowLayout ? 6 : 8
+                        rightPadding: leftPadding
+                        contentItem: Label {
+                            text: sourceButton.text
+                            color: sourceButton.checked ? theme.accent : win.foregroundColor
+                            font.bold: sourceButton.checked
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        checkable: true
+                        autoExclusive: true
+                        checked: win.sourceFilter === modelData
+                        enabled: win.browsingEnabled
+                        onClicked: win.chooseSource(modelData)
+                    }
+                }
+
+                Item { Layout.fillWidth: true; visible: win.narrowLayout }
+                SecondaryButton {
+                    text: qsTr("Reload")
+                    visible: win.narrowLayout
+                    enabled: win.browsingEnabled
                     Layout.preferredHeight: win.toolbarHeight
-                    Layout.preferredWidth: implicitWidth
-                    id: sourceButton
-                    text: win.sourceLabel(modelData)
                     leftPadding: 8
                     rightPadding: 8
-                    contentItem: Label {
-                        text: sourceButton.text
-                        color: sourceButton.checked ? theme.accent : palette.windowText
-                        font.bold: sourceButton.checked
-                        elide: Text.ElideRight
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    onClicked: {
+                        win.notice = ""
+                        backend.reload()
                     }
-                    checkable: true
-                    autoExclusive: true
-                    checked: win.sourceFilter === modelData
-                    enabled: win.browsingEnabled
-                    onClicked: win.chooseSource(modelData)
                 }
             }
             TextField {
@@ -697,6 +827,7 @@ ApplicationWindow {
             spacing: 16
 
             Rectangle {
+                visible: !win.compactInspector
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: win.panelColor
@@ -747,7 +878,7 @@ ApplicationWindow {
                         Keys.onDownPressed: event => selectOffset(1, event.modifiers)
                         Keys.onUpPressed: event => selectOffset(-1, event.modifiers)
                         Keys.onReturnPressed: {
-                            if (win.singleSelected && win.singleSelected.editable)
+                            if (win.singleSelected)
                                 win.startEditing(win.singleSelected)
                         }
 
@@ -760,11 +891,13 @@ ApplicationWindow {
                             highlighted: win.selection.includes(modelData.keys)
                             onClicked: {
                                 win.selectRow(modelData.keys)
-                                list.forceActiveFocus()
+                                if (win.narrowLayout)
+                                    win.showShortcutPane = true
+                                else
+                                    list.forceActiveFocus()
                             }
                             onDoubleClicked: {
-                                if (modelData.editable)
-                                    win.startEditing(modelData)
+                                win.startEditing(modelData)
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -805,7 +938,7 @@ ApplicationWindow {
                                     Layout.preferredWidth: list.width * 0.48
                                     Layout.maximumWidth: Layout.preferredWidth
                                     text: win.prettyKeys(row.modelData.keys)
-                                    color: row.highlighted ? theme.accent : palette.windowText
+                                    color: row.highlighted ? theme.accent : win.foregroundColor
                                     font.family: "monospace"
                                     font.pixelSize: 14
                                     elide: Text.ElideRight
@@ -839,8 +972,10 @@ ApplicationWindow {
             }
 
             Rectangle {
+                visible: !win.narrowLayout || win.compactInspector
+                Layout.fillWidth: win.narrowLayout
                 Layout.fillHeight: true
-                Layout.preferredWidth: Math.min(335, win.width * 0.37)
+                Layout.preferredWidth: win.narrowLayout ? -1 : Math.min(335, win.width * 0.37)
                 color: win.panelColor
                 border.color: win.borderColor
                 radius: theme.radius
@@ -1020,7 +1155,7 @@ ApplicationWindow {
                                             Accessible.name: qsTr("Select key %1: %2").arg(index + 1).arg(text)
                                             contentItem: Label {
                                                 text: chip.text
-                                                color: win.selectedKey === chip.index ? theme.accentForeground : palette.windowText
+                                                color: win.selectedKey === chip.index ? theme.accentForeground : win.foregroundColor
                                                 horizontalAlignment: Text.AlignHCenter
                                                 verticalAlignment: Text.AlignVCenter
                                             }
@@ -1144,7 +1279,15 @@ ApplicationWindow {
                                     win.formError = ""
                                 }
                             }
-                            Label { text: qsTr("Output text") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label { Layout.fillWidth: true; text: qsTr("Output text") }
+                                Muted {
+                                    readonly property int count: backend.characterCount(replacement.text)
+                                    text: count === 1 ? qsTr("1 character") : qsTr("%n characters", "", count)
+                                    font.pixelSize: 12
+                                }
+                            }
                             ScrollView {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
@@ -1167,6 +1310,8 @@ ApplicationWindow {
                                             if (!win.diskReviewPending)
                                                 win.formError = ""
                                         }
+                                        if (win.autoSaveReady)
+                                            saveDelay.restart()
                                     }
                                     onActiveFocusChanged: {
                                         if (activeFocus && keyCapture.active)
@@ -1216,6 +1361,19 @@ ApplicationWindow {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            visible: win.narrowLayout && !win.compactInspector && win.selectedEntries.length > 1
+            Muted {
+                Layout.fillWidth: true
+                text: win.canDeleteSelection ? qsTr("%n shortcuts selected", "", win.selectedEntries.length)
+                    : qsTr("Select only personal shortcuts to delete them.")
+                elide: Text.ElideRight
+            }
+            SecondaryButton { text: qsTr("Clear selection"); onClicked: win.clearSelection() }
+            DeleteButton { visible: win.canDeleteSelection }
+        }
+
         Frame {
             id: applyPrompt
             Layout.fillWidth: true
@@ -1244,7 +1402,7 @@ ApplicationWindow {
                     text: backend.applyError || (backend.applying ? qsTr("Restarting XCompose…")
                         : qsTr("Restart XCompose to apply saved changes."))
                     textFormat: Text.PlainText
-                    color: backend.applyError ? "#ffa99c" : palette.windowText
+                    color: backend.applyError ? "#ffa99c" : win.foregroundColor
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -1257,11 +1415,7 @@ ApplicationWindow {
                 PrimaryButton {
                     text: qsTr("Apply now")
                     enabled: !backend.applying && !win.editing && !keyCapture.active
-                    onClicked: {
-                        win.notice = ""
-                        win.applyingRevision = win.composeRevision
-                        backend.applyChanges()
-                    }
+                    onClicked: win.applySavedChanges()
                 }
             }
         }
@@ -1286,6 +1440,7 @@ ApplicationWindow {
                 text: win.appliedRevision !== win.composeRevision ? qsTr("Apply changes") : qsTr("Apply to XCompose")
                 Layout.preferredHeight: win.toolbarHeight
                 visible: backend.canApply && !applyPrompt.visible && win.browsingEnabled
+                    && (!settings.autoApply || win.composeRevision !== win.appliedRevision || !!backend.applyError)
                 onClicked: applyPrompt.open()
             }
         }
@@ -1293,9 +1448,55 @@ ApplicationWindow {
 
 
     EditorDialog {
+        id: preferences
+        width: Math.min(420, win.width - 28)
+        title: qsTr("Settings")
+        contentItem: ColumnLayout {
+            Switch {
+                text: qsTr("Autosave shortcuts")
+                checked: settings.autoSave
+                onToggled: settings.autoSave = checked
+            }
+            Muted {
+                Layout.fillWidth: true
+                text: qsTr("Save complete shortcuts after you pause. Overrides still need an explicit save.")
+                wrapMode: Text.WordWrap
+            }
+            Switch {
+                text: qsTr("Automatically apply saved changes")
+                checked: settings.autoApply
+                enabled: backend.canApply
+                onToggled: {
+                    settings.autoApply = checked
+                    if (checked && win.composeRevision !== win.appliedRevision) {
+                        applyPrompt.close()
+                        applyDelay.restart()
+                    }
+                }
+            }
+            Muted {
+                Layout.fillWidth: true
+                text: backend.canApply ? qsTr("Restart XCompose after saving or deleting shortcuts.")
+                    : qsTr("Automatic apply requires Omarchy.")
+                wrapMode: Text.WordWrap
+            }
+        }
+        footer: RowLayout {
+            Item { Layout.fillWidth: true }
+            SecondaryButton {
+                text: qsTr("Close")
+                Layout.preferredHeight: win.dialogButtonHeight
+                Layout.rightMargin: 16
+                Layout.bottomMargin: 10
+                onClicked: preferences.close()
+            }
+        }
+    }
+
+    EditorDialog {
         id: diskReview
         property var diskEntry: null
-        width: 460
+        width: Math.min(460, win.width - 28)
         title: qsTr("Shortcut changed on disk")
         onOpened: reviewBack.forceActiveFocus()
         contentItem: Label {
@@ -1349,7 +1550,7 @@ ApplicationWindow {
     EditorDialog {
         id: confirmDelete
         property var entries: []
-        width: 380
+        width: Math.min(380, win.width - 28)
         title: entries.length === 1 ? qsTr("Delete shortcut?") : qsTr("Delete selected shortcuts?")
         onOpened: cancelDelete.forceActiveFocus()
         footer: RowLayout {
@@ -1390,7 +1591,7 @@ ApplicationWindow {
     EditorDialog {
         id: discard
         property bool closeWindow: false
-        width: 360
+        width: Math.min(360, win.width - 28)
         title: qsTr("Discard unsaved changes?")
         onOpened: keepEditing.forceActiveFocus()
         contentItem: Label {
@@ -1431,7 +1632,7 @@ ApplicationWindow {
 
     EditorDialog {
         id: help
-        width: 360
+        width: Math.min(360, win.width - 28)
         title: qsTr("Keyboard shortcuts")
         footer: RowLayout {
             Item { Layout.fillWidth: true }

@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QVariantMap>
 #include <xkbcommon/xkbcommon.h>
@@ -571,6 +572,15 @@ Backend::Backend(QObject *parent, const QString &composeFile, const QString &oma
 QVariantList Backend::entries() const
 {
     return m_entries;
+}
+
+int Backend::characterCount(const QString &text) const
+{
+    QTextBoundaryFinder boundaries(QTextBoundaryFinder::Grapheme, text);
+    int count = 0;
+    while (boundaries.toNextBoundary() >= 0)
+        ++count;
+    return count;
 }
 
 QString Backend::error() const

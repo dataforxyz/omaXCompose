@@ -42,6 +42,7 @@ public:
     QString applyError() const;
 
     Q_INVOKABLE void reload();
+    Q_INVOKABLE int characterCount(const QString &text) const;
     Q_INVOKABLE bool saveEntry(const QString &oldKeys, const QString &keys, const QString &value);
     Q_INVOKABLE QVariantMap sequenceConflict(const QString &oldKeys, const QString &keys) const;
     Q_INVOKABLE bool deleteEntry(const QString &keys);

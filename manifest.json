@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "omaxcompose",
   "name": "OmaXCompose",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "homepage": "https://github.com/dataforxyz/omaXCompose",
   "description": "Open the personal XCompose shortcut editor.",
   "kinds": ["bar-widget"],

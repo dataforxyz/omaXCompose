@@ -23,6 +23,8 @@ The first command adds an **OmaXCompose** button to Omarchy’s bar tray. The se
 2. Enter what the shortcut should insert in **Output text**, then choose **Save shortcut**.
 3. Choose **Apply now** to restart XCompose on Omarchy. Choose **Later** to keep editing and apply your saved changes together.
 
+Open **Settings** to enable **Autosave shortcuts**, **Automatically apply saved changes**, or both. Autosave waits for a pause and leaves conflicting drafts for you to review. Automatic apply restarts XCompose after a successful save or deletion on Omarchy.
+
 For example, set **Compose → Space → m** to insert an email address. If Caps Lock is your Compose key, press and release Caps Lock, then press Space and M to use the shortcut.
 
 If you press Compose while recording the first key, OmaXCompose asks whether you meant to use Compose twice. Press Compose again to confirm, or press the next key to keep recording with one Compose key.
@@ -38,6 +40,8 @@ If you press Compose while recording the first key, OmaXCompose asks whether you
 ![Replacing a key in an existing shortcut](docs/edit-shortcut.png)
 
 If a shortcut changes on disk while you’re editing it, OmaXCompose lets you review the disk version and decide whether to keep your draft. Use **Reload** to pick up changes made elsewhere.
+
+In a narrow tiled window, click a row to open its details and use **Back to list** to browse again. Wide windows show the list and editor side by side.
 
 ## Keyboard shortcuts
 
