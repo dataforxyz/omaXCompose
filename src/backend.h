@@ -24,6 +24,7 @@ class Backend final : public QObject
     Q_PROPERTY(QString actionError READ actionError NOTIFY changed)
     Q_PROPERTY(bool editConflict READ editConflict NOTIFY changed)
     Q_PROPERTY(bool personalFileReadable READ personalFileReadable NOTIFY changed)
+    Q_PROPERTY(QVariantMap trayIcon READ trayIcon NOTIFY trayIconChanged)
     Q_PROPERTY(bool canApply READ canApply CONSTANT)
     Q_PROPERTY(bool applying READ applying NOTIFY changed)
     Q_PROPERTY(QString applyError READ applyError NOTIFY changed)
@@ -37,6 +38,9 @@ public:
     QString actionError() const;
     bool editConflict() const { return m_editConflict; }
     bool personalFileReadable() const { return m_personalFileReadable; }
+    QVariantMap trayIcon() const { return m_trayIcon; }
+    Q_INVOKABLE void refreshTrayIcon() { runPluginCommand("list"); }
+    Q_INVOKABLE void setTrayIcon(bool enabled) { runPluginCommand(enabled ? "enable" : "disable"); }
     bool canApply() const;
     bool applying() const;
     QString applyError() const;
@@ -50,10 +54,13 @@ public:
     Q_INVOKABLE bool applyChanges();
 
 signals:
+    void trayIconChanged();
     void changed();
     void applyFinished(bool success);
 
 private:
+    void runPluginCommand(const QString &command);
+    QVariantMap m_trayIcon;
     QString m_composeFile;
     QVariantList m_entries;
     QList<ComposeSequenceDefinition> m_sequences;

@@ -7,11 +7,13 @@
 On Omarchy Quattro, run this from your regular user account with Arch’s `base-devel` installed.
 
 ```sh
-omarchy plugin add https://github.com/dataforxyz/omaXCompose.git --enable &&
+omarchy plugin add https://github.com/dataforxyz/omaXCompose.git &&
   "$HOME/.config/omarchy/plugins/omaxcompose/install.sh"
 ```
 
-The first command adds an **OmaXCompose** button to Omarchy’s bar tray. The second builds and installs the desktop app. Open it from the tray or **Super+Space**, or run `omaxcompose` in a terminal.
+Choose **No** if Omarchy asks whether to enable the plugin. The second command builds and installs the desktop app. Open it with **Super+Space** or run `omaxcompose` in a terminal.
+
+The tray icon is off by default. Turn it on or off in **Settings → Show tray icon**. This requires the Omarchy plugin. Updates preserve your current choice.
 
 [Install, update, and uninstall details](#install-update-and-uninstall)
 
@@ -85,7 +87,7 @@ git pull --ff-only
 ./install.sh
 ```
 
-To remove the tray button, run `omarchy plugin remove omaxcompose`. To uninstall the app, run `sudo pacman -R omaxcompose`. Your Compose file stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
+To uninstall the plugin, run `omarchy plugin remove omaxcompose`. To uninstall the app, run `sudo pacman -R omaxcompose`. Your Compose file stays on disk. [GitHub releases](https://github.com/dataforxyz/omaXCompose/releases)
 
 ## Build and test
 

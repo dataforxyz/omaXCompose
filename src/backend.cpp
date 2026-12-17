@@ -5,6 +5,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -920,4 +923,52 @@ void Backend::reload()
     m_sequences = reader.sequences;
     m_error = reader.errors.join(QLatin1Char('\n'));
     emit changed();
+}
+
+void Backend::runPluginCommand(const QString &command)
+{
+    if (!canApply() || m_trayIcon.value("busy").toBool())
+        return;
+
+    const bool listing = command == "list";
+    m_trayIcon["busy"] = true;
+    m_trayIcon.remove("error");
+    emit trayIconChanged();
+
+    auto *process = new QProcess(this);
+    auto finish = [this, process, command, listing](bool success) {
+        process->deleteLater();
+        m_trayIcon["busy"] = false;
+        if (listing) {
+            m_trayIcon["available"] = false;
+            m_trayIcon["enabled"] = false;
+            const auto plugins = QJsonDocument::fromJson(process->readAllStandardOutput());
+            success = success && plugins.isArray();
+            if (success) {
+                for (const auto &plugin : plugins.array()) {
+                    const auto item = plugin.toObject();
+                    if (item.value("id") == "omaxcompose") {
+                        m_trayIcon["available"] = true;
+                        m_trayIcon["enabled"] = item.value("enabled").toBool();
+                        break;
+                    }
+                }
+            }
+        } else if (success) {
+            m_trayIcon["enabled"] = command == "enable";
+        }
+        if (!success)
+            m_trayIcon["error"] = listing ? tr("Could not read Omarchy plugins.")
+                                          : tr("Could not change the tray icon.");
+        emit trayIconChanged();
+    };
+    connect(process, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit && code == 0);
+    });
+    connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish(false);
+    });
+    QTimer::singleShot(10000, process, &QProcess::kill);
+    process->start(m_omarchyCommand, {"plugin", command, listing ? "--json" : "omaxcompose"});
 }
