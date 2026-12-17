@@ -1449,9 +1449,22 @@ ApplicationWindow {
 
     EditorDialog {
         id: preferences
+        onAboutToShow: backend.refreshTrayIcon()
         width: Math.min(420, win.width - 28)
         title: qsTr("Settings")
         contentItem: ColumnLayout {
+            Switch {
+                text: qsTr("Show tray icon")
+                enabled: !!backend.trayIcon.available && !backend.trayIcon.busy
+                checked: !!backend.trayIcon.enabled
+                onToggled: backend.setTrayIcon(checked)
+            }
+            Muted {
+                Layout.fillWidth: true
+                visible: !!backend.trayIcon.error || (!backend.trayIcon.available && !backend.trayIcon.busy)
+                text: backend.trayIcon.error || qsTr("Requires the OmaXCompose plugin on Omarchy.")
+                wrapMode: Text.WordWrap
+            }
             Switch {
                 text: qsTr("Autosave shortcuts")
                 checked: settings.autoSave
