@@ -1,0 +1,9 @@
+QT += core gui qml quick quickcontrols2 testlib
+CONFIG += c++17 testcase
+TARGET = ui_tests
+TEMPLATE = app
+INCLUDEPATH += ../src
+HEADERS += ../src/backend.h ../src/keycapture.h ../src/theme.h ../src/translator.h
+SOURCES += ui_tests.cpp ../src/backend.cpp ../src/keycapture.cpp ../src/theme.cpp ../src/translator.cpp
+RESOURCES += ../src/resources.qrc
+LIBS += -lxkbcommon

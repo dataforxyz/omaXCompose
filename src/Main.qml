@@ -85,7 +85,7 @@ ApplicationWindow {
     readonly property bool dialogOpen: discard.visible || confirmDelete.visible || diskReview.visible || help.visible || preferences.visible
     readonly property bool dirty: editing
         && (sequenceKeys.join(" ") !== (originalKeys || "Multi_key") || replacement.text !== replacement.initialText)
-    readonly property bool autoSaveReady: settings.autoSave && active && dirty && !loadingDraft
+    readonly property bool autoSaveReady: settings.autoSave && dirty && !loadingDraft
         && !keyCapture.active && !dialogOpen && !diskReviewPending && !formError
         && !keyActions.visible && !keyPicker.popup.visible && !conflictText
         && sequenceKeys.length > 0 && (sequenceKeys.join(" ") !== "Multi_key" || originalKeys === "Multi_key")
@@ -951,6 +951,8 @@ ApplicationWindow {
                                         text: row.modelData.value
                                         textFormat: Text.PlainText
                                         font.pixelSize: 15
+                                        // Taller output would push the keys out of the fixed-height row.
+                                        maximumLineCount: win.sourceFilter === "All" ? 1 : 2
                                         elide: Text.ElideRight
                                     }
                                     Muted {

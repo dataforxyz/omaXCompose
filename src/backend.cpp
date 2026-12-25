@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <QDir>
+#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -11,6 +12,7 @@
 #include <QHash>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QLockFile>
 #include <QSet>
 #include <QStandardPaths>
@@ -639,6 +641,11 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
 {
     m_actionError.clear();
     m_editConflict = false;
+    // Log the reason only. Shortcut output can be private.
+    const auto logFailure = qScopeGuard([this] {
+        if (!m_actionError.isEmpty())
+            qWarning().noquote() << "Shortcut not saved to" << m_composeFile + ":" << m_actionError;
+    });
     const QString normalizedOld = oldKeys.trimmed().simplified();
     const QString normalizedKeys = keys.trimmed().simplified();
     if (normalizedKeys.count(QLatin1Char(' ')) >= 10) {
@@ -787,6 +794,10 @@ bool Backend::deleteEntry(const QString &keys)
 bool Backend::deleteEntries(const QStringList &keys)
 {
     m_actionError.clear();
+    const auto logFailure = qScopeGuard([this] {
+        if (!m_actionError.isEmpty())
+            qWarning().noquote() << "Shortcut not deleted from" << m_composeFile + ":" << m_actionError;
+    });
     QSet<QString> selectedKeys;
     for (const QString &key : keys) {
         const QString normalized = key.simplified();
