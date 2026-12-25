@@ -25,7 +25,9 @@ The tray icon is off by default. Turn it on or off in **Settings → Show tray i
 2. Enter what the shortcut should insert in **Output text**, then choose **Save shortcut**.
 3. Choose **Apply now** to restart XCompose on Omarchy. Choose **Later** to keep editing and apply your saved changes together.
 
-Open **Settings** to enable **Autosave shortcuts**, **Automatically apply saved changes**, or both. Autosave waits for a pause and leaves conflicting drafts for you to review. Automatic apply restarts XCompose after a successful save or deletion on Omarchy.
+Open **Settings** to enable **Autosave shortcuts**, **Automatically apply saved changes**, or both. Autosave waits for a pause, even if you switch windows, and leaves conflicting drafts for you to review. Automatic apply restarts XCompose after a successful save or deletion on Omarchy.
+
+If a save or deletion fails, the app shows the reason and logs it without the shortcut's output. To read the log, run `journalctl --user _COMM=omaxcompose`.
 
 For example, set **Compose → Space → m** to insert an email address. If Caps Lock is your Compose key, press and release Caps Lock, then press Space and M to use the shortcut.
 
