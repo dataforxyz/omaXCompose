@@ -3,9 +3,13 @@
   "id": "omaxcompose",
   "name": "OmaXCompose",
   "version": "0.3.2",
+  "author": "dataforxyz",
+  "license": "MIT",
   "homepage": "https://github.com/dataforxyz/omaXCompose",
-  "description": "Open the personal XCompose shortcut editor.",
-  "kinds": ["bar-widget"],
+  "description": "Native XCompose shortcut editor for Omarchy. Record, search, and edit personal Compose-key sequences and text snippets.",
+  "kinds": [
+    "bar-widget"
+  ],
   "activation": "on-demand",
   "entryPoints": {
     "barWidget": "plugin/BarWidget.qml"
@@ -14,5 +18,15 @@
     "displayName": "OmaXCompose",
     "defaultSection": "tray",
     "allowMultiple": false
-  }
+  },
+  "aliases": [
+    "xcompose",
+    "compose key",
+    "text expander",
+    "snippets",
+    "keyboard shortcuts",
+    "unicode",
+    "symbols",
+    "key sequences"
+  ]
 }
