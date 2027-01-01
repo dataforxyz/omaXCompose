@@ -293,6 +293,96 @@ private slots:
   QVERIFY(!backend.saveEntry("Multi_key n", "Multi_key x", "stale edit"));
   QVERIFY(backend.actionError().contains("changed on disk"));
  }
+
+ void enforcesXComposeOutputByteLimitAndFlagsExistingOversizedEntries() {
+  QTemporaryDir dir; QVERIFY(dir.isValid());
+  const QString path = dir.filePath("Compose");
+  QFile initial(path); QVERIFY(initial.open(QIODevice::WriteOnly));
+  const QByteArray existingLong(408, 'a');
+  initial.write("<Multi_key> <t> : \"" + existingLong + "\"\n"
+                "<Multi_key> <d> : \"" + QByteArray(300, 'b') + "\"\n");
+  initial.close();
+
+  Backend backend(nullptr, path);
+  QCOMPARE(backend.maxOutputBytes(), 255);
+  QCOMPARE(backend.byteCount(QStringLiteral("abc")), 3);
+  QCOMPARE(backend.byteCount(QString::fromUtf8("\xF0\x9F\x94\xA5")), 4);
+  QCOMPARE(backend.characterCount(QString::fromUtf8("\xF0\x9F\x94\xA5")), 1);
+
+  QCOMPARE(backend.entries().size(), 2);
+  QVariantMap triageRow;
+  for (const auto &entry : backend.entries()) {
+   const auto row = entry.toMap();
+   if (row.value("keys") == "Multi_key t")
+    triageRow = row;
+  }
+  QCOMPARE(triageRow.value("byteCount").toInt(), 408);
+  QCOMPARE(triageRow.value("tooLong").toBool(), true);
+
+  // Rejects saving over 255 UTF-8 bytes (ASCII and multi-byte).
+  QVERIFY(!backend.saveEntry("", "Multi_key o", QString(256, QLatin1Char('x'))));
+  QVERIFY(backend.actionError().contains("256"));
+  QVERIFY(backend.actionError().contains("255"));
+
+  const QString sixtyFourFire = QString::fromUtf8("\xF0\x9F\x94\xA5").repeated(64);
+  QCOMPARE(backend.byteCount(sixtyFourFire), 256);
+  QVERIFY(!backend.saveEntry("", "Multi_key f", sixtyFourFire));
+  QVERIFY(backend.actionError().contains("256"));
+
+  // Editing an oversized entry without shortening below 255 bytes is also rejected.
+  QVERIFY(!backend.saveEntry("Multi_key t", "Multi_key t", QString(300, QLatin1Char('a'))));
+  QVERIFY(backend.actionError().contains("300"));
+
+  // Shortening to exactly 255 UTF-8 bytes succeeds and clears tooLong.
+  const QString maxMultiByte = QString::fromUtf8("\xF0\x9F\x94\xA5").repeated(63) + QStringLiteral("abc");
+  QCOMPARE(backend.byteCount(maxMultiByte), 255);
+  QVERIFY(backend.saveEntry("Multi_key t", "Multi_key t", maxMultiByte));
+  QCOMPARE(backend.actionError(), QString());
+
+  // 255 newlines expand to 1020 escaped characters in the file, yet stay within 255 UTF-8 output bytes.
+  const QString maxEscaped = QString(255, QLatin1Char('\n'));
+  QCOMPARE(backend.byteCount(maxEscaped), 255);
+  QVERIFY(backend.saveEntry("", "Multi_key n", maxEscaped));
+
+  // Deleting an existing oversized entry still works.
+  QVERIFY(backend.deleteEntry("Multi_key d"));
+
+  for (const auto &entry : backend.entries()) {
+   const auto row = entry.toMap();
+   QCOMPARE(row.value("byteCount").toInt(), 255);
+   QCOMPARE(row.value("tooLong").toBool(), false);
+  }
+
+  // Verify libxkbcommon composes both 255-byte entries.
+  const QByteArray encodedPath = QFile::encodeName(path);
+  FILE *composeFile = std::fopen(encodedPath.constData(), "r"); QVERIFY(composeFile);
+  xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS); QVERIFY(context);
+  xkb_compose_table *table = xkb_compose_table_new_from_file(
+      context, composeFile, "en_US.UTF-8", XKB_COMPOSE_FORMAT_TEXT_V1, XKB_COMPOSE_COMPILE_NO_FLAGS);
+  std::fclose(composeFile);
+  QVERIFY(table);
+  xkb_compose_state *state = xkb_compose_state_new(table, XKB_COMPOSE_STATE_NO_FLAGS); QVERIFY(state);
+
+  QCOMPARE(xkb_compose_state_feed(state, XKB_KEY_Multi_key), XKB_COMPOSE_FEED_ACCEPTED);
+  QCOMPARE(xkb_compose_state_feed(state, XKB_KEY_t), XKB_COMPOSE_FEED_ACCEPTED);
+  QCOMPARE(xkb_compose_state_get_status(state), XKB_COMPOSE_COMPOSED);
+  char output[512] = {};
+  const int lenT = xkb_compose_state_get_utf8(state, output, sizeof(output));
+  QCOMPARE(lenT, 255);
+  QCOMPARE(QString::fromUtf8(output, lenT), maxMultiByte);
+
+  xkb_compose_state_reset(state);
+  QCOMPARE(xkb_compose_state_feed(state, XKB_KEY_Multi_key), XKB_COMPOSE_FEED_ACCEPTED);
+  QCOMPARE(xkb_compose_state_feed(state, XKB_KEY_n), XKB_COMPOSE_FEED_ACCEPTED);
+  QCOMPARE(xkb_compose_state_get_status(state), XKB_COMPOSE_COMPOSED);
+  const int lenN = xkb_compose_state_get_utf8(state, output, sizeof(output));
+  QCOMPARE(lenN, 255);
+  QCOMPARE(QString::fromUtf8(output, lenN), maxEscaped);
+
+  xkb_compose_state_unref(state);
+  xkb_compose_table_unref(table);
+  xkb_context_unref(context);
+ }
 };
 QTEST_GUILESS_MAIN(ComposeTests)
 #include "omaxcompose_tests.moc"

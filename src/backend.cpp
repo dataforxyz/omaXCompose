@@ -1,6 +1,7 @@
 #include "backend.h"
 
 #include <algorithm>
+#include <limits>
 #include <QDir>
 #include <QDebug>
 #include <QFile>
@@ -23,6 +24,8 @@
 #include <xkbcommon/xkbcommon.h>
 
 namespace {
+
+constexpr int kMaxOutputBytes = 255;
 
 struct ComposeEntry {
     QString keys;
@@ -588,6 +591,17 @@ int Backend::characterCount(const QString &text) const
     return count;
 }
 
+int Backend::byteCount(const QString &text) const
+{
+    const qsizetype size = text.toUtf8().size();
+    return static_cast<int>(qMin<qsizetype>(size, std::numeric_limits<int>::max()));
+}
+
+int Backend::maxOutputBytes() const
+{
+    return kMaxOutputBytes;
+}
+
 QString Backend::error() const
 {
     return m_error;
@@ -655,6 +669,14 @@ bool Backend::saveEntry(const QString &oldKeys, const QString &keys, const QStri
     }
     if (value.contains(QChar::Null)) {
         m_actionError = QStringLiteral("Shortcut output cannot contain a null character.");
+        emit changed();
+        return false;
+    }
+    const int outputBytes = byteCount(value);
+    if (outputBytes > kMaxOutputBytes) {
+        m_actionError = tr("Output is %1 bytes. XCompose skips shortcuts over %2 bytes.")
+                            .arg(outputBytes)
+                            .arg(kMaxOutputBytes);
         emit changed();
         return false;
     }
@@ -922,11 +944,14 @@ void Backend::reload()
     rows.reserve(sortedEntries.size());
     for (const ComposeEntry &entry : sortedEntries) {
         QVariantMap row;
+        const int bytes = byteCount(entry.value);
         row.insert(QStringLiteral("keys"), entry.keys);
         row.insert(QStringLiteral("value"), entry.value);
         row.insert(QStringLiteral("source"), entry.source);
         row.insert(QStringLiteral("editable"), entry.source == QLatin1String("Personal"));
         row.insert(QStringLiteral("category"), entry.category);
+        row.insert(QStringLiteral("byteCount"), bytes);
+        row.insert(QStringLiteral("tooLong"), bytes > kMaxOutputBytes);
         rows << row;
     }
 

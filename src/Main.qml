@@ -85,9 +85,16 @@ ApplicationWindow {
     readonly property bool dialogOpen: discard.visible || confirmDelete.visible || diskReview.visible || help.visible || preferences.visible
     readonly property bool dirty: editing
         && (sequenceKeys.join(" ") !== (originalKeys || "Multi_key") || replacement.text !== replacement.initialText)
+    readonly property int outputBytes: backend.byteCount(replacement.text)
+    readonly property int outputCharacters: backend.characterCount(replacement.text)
+    readonly property bool outputOverLimit: outputBytes > backend.maxOutputBytes
+    readonly property string outputLimitText: outputOverLimit
+        ? qsTr("Output is %1 bytes. XCompose skips shortcuts over %2 bytes.")
+            .arg(outputBytes).arg(backend.maxOutputBytes)
+        : ""
     readonly property bool autoSaveReady: settings.autoSave && dirty && !loadingDraft
         && !keyCapture.active && !dialogOpen && !diskReviewPending && !formError
-        && !keyActions.visible && !keyPicker.popup.visible && !conflictText
+        && !keyActions.visible && !keyPicker.popup.visible && !conflictText && !outputOverLimit
         && sequenceKeys.length > 0 && (sequenceKeys.join(" ") !== "Multi_key" || originalKeys === "Multi_key")
         && replacement.text.length > 0
 
@@ -147,6 +154,12 @@ ApplicationWindow {
         const keys = new Set(selection)
         return filteredEntries.filter(entry => keys.has(entry.keys))
     }
+    readonly property int oversizedCount: filteredEntries.filter(entry => entry.tooLong).length
+    readonly property string oversizedSummary: oversizedCount === 0 ? ""
+        : oversizedCount === 1
+            ? qsTr("1 shortcut exceeds XCompose's %1-byte limit").arg(backend.maxOutputBytes)
+            : qsTr("%1 shortcuts exceed XCompose's %2-byte limit")
+                .arg(oversizedCount).arg(backend.maxOutputBytes)
     readonly property var singleSelected: selectedEntries.length === 1 ? selectedEntries[0] : null
 
     function clearSelection() {
@@ -512,7 +525,11 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "Ctrl+N"; enabled: win.browsingEnabled && !win.dialogOpen; onActivated: win.startEditing(null) }
-    Shortcut { sequence: "Ctrl+S"; enabled: win.dirty && !win.dialogOpen && !keyCapture.active; onActivated: win.save() }
+    Shortcut {
+        sequence: "Ctrl+S"
+        enabled: win.dirty && !win.dialogOpen && !keyCapture.active && (!win.outputOverLimit || win.diskReviewPending)
+        onActivated: win.save()
+    }
     Shortcut {
         sequence: "Delete"
         enabled: win.canDeleteFromKeyboard
@@ -952,13 +969,26 @@ ApplicationWindow {
                                         textFormat: Text.PlainText
                                         font.pixelSize: 15
                                         // Taller output would push the keys out of the fixed-height row.
-                                        maximumLineCount: win.sourceFilter === "All" ? 1 : 2
+                                        maximumLineCount: (row.modelData.tooLong || win.sourceFilter === "All") ? 1 : 2
                                         elide: Text.ElideRight
                                     }
-                                    Muted {
-                                        visible: win.sourceFilter === "All"
-                                        text: win.sourceLabel(row.modelData.source)
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: row.modelData.tooLong || win.sourceFilter === "All"
+                                        text: row.modelData.tooLong
+                                            ? (win.sourceFilter === "All"
+                                                ? qsTr("%1 · %2/%3 bytes (skipped by XCompose)")
+                                                    .arg(win.sourceLabel(row.modelData.source))
+                                                    .arg(row.modelData.byteCount)
+                                                    .arg(backend.maxOutputBytes)
+                                                : qsTr("%1/%2 bytes — skipped by XCompose")
+                                                    .arg(row.modelData.byteCount)
+                                                    .arg(backend.maxOutputBytes))
+                                            : win.sourceLabel(row.modelData.source)
+                                        textFormat: Text.PlainText
+                                        color: row.modelData.tooLong ? "#ffa99c" : win.mutedColor
                                         font.pixelSize: 11
+                                        elide: Text.ElideRight
                                     }
                                 }
                             }
@@ -1042,6 +1072,17 @@ ApplicationWindow {
                         visible: !list.count && !!search.text
                         text: qsTr("Clear search")
                         onClicked: search.clear()
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: !!win.singleSelected && win.singleSelected.tooLong
+                        text: win.singleSelected
+                            ? qsTr("Output is %1 bytes. XCompose skips shortcuts over %2 bytes.")
+                                .arg(win.singleSelected.byteCount).arg(backend.maxOutputBytes)
+                            : ""
+                        textFormat: Text.PlainText
+                        color: "#ffa99c"
+                        wrapMode: Text.WordWrap
                     }
                     Muted {
                         Layout.fillWidth: true
@@ -1198,7 +1239,7 @@ ApplicationWindow {
                             Muted {
                                 Layout.fillWidth: true
                                 visible: win.height >= 600 || keyCapture.active
-                                    || !(win.formError || win.conflictText)
+                                    || !(win.formError || win.outputLimitText || win.conflictText)
                                 Layout.minimumHeight: win.height < 600 ? 20 : 30
                                 text: keyCapture.active
                                     ? win.selectedKey >= 0 ? qsTr("Press the replacement key. Esc cancels.")
@@ -1284,10 +1325,21 @@ ApplicationWindow {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Label { Layout.fillWidth: true; text: qsTr("Output text") }
-                                Muted {
-                                    readonly property int count: backend.characterCount(replacement.text)
-                                    text: count === 1 ? qsTr("1 character") : qsTr("%n characters", "", count)
+                                Label {
+                                    text: qsTr("%1 / %2 bytes").arg(win.outputBytes).arg(backend.maxOutputBytes)
+                                    textFormat: Text.PlainText
                                     font.pixelSize: 12
+                                    font.bold: win.outputOverLimit
+                                    color: win.outputOverLimit ? "#ffa99c"
+                                        : win.outputBytes >= backend.maxOutputBytes - 30 ? "#f2ce86"
+                                            : win.mutedColor
+                                    ToolTip.visible: byteCountHover.hovered
+                                    ToolTip.text: win.outputCharacters !== win.outputBytes
+                                        ? qsTr("%1 characters (%2 of %3 UTF-8 bytes)")
+                                            .arg(win.outputCharacters).arg(win.outputBytes).arg(backend.maxOutputBytes)
+                                        : qsTr("%1 of %2 UTF-8 bytes")
+                                            .arg(win.outputBytes).arg(backend.maxOutputBytes)
+                                    HoverHandler { id: byteCountHover }
                                 }
                             }
                             ScrollView {
@@ -1326,9 +1378,9 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         visible: text !== ""
-                        text: win.formError || win.conflictText
+                        text: win.formError || win.outputLimitText || win.conflictText
                         textFormat: Text.PlainText
-                        color: win.formError || win.likelySaveConflict ? "#ffa99c" : "#f2ce86"
+                        color: win.formError || win.outputOverLimit || win.likelySaveConflict ? "#ffa99c" : "#f2ce86"
                         wrapMode: Text.Wrap
                         maximumLineCount: 2
                         elide: Text.ElideRight
@@ -1355,7 +1407,7 @@ ApplicationWindow {
                         PrimaryButton {
                             text: win.diskReviewPending ? qsTr("Review changes") : qsTr("Save shortcut")
                             visible: win.editing
-                            enabled: win.dirty && !keyCapture.active
+                            enabled: win.dirty && !keyCapture.active && (!win.outputOverLimit || win.diskReviewPending)
                             onClicked: win.save()
                         }
                     }
@@ -1429,10 +1481,11 @@ ApplicationWindow {
             Muted { text: list.count === 1 ? qsTr("1 shortcut") : qsTr("%n shortcuts", "", list.count) }
             Label {
                 Layout.fillWidth: true
-                text: win.notice || backend.error
+                text: win.notice || backend.error || win.oversizedSummary
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: (backend.error && !win.notice) || (win.notice && win.notice === backend.actionError)
+                    || (!win.notice && !backend.error && win.oversizedSummary !== "")
                     ? "#ffa99c" : win.mutedColor
                 ToolTip.visible: statusHover.hovered && text !== ""
                 ToolTip.text: text
