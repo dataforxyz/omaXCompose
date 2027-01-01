@@ -26,6 +26,7 @@ class Backend final : public QObject
     Q_PROPERTY(bool personalFileReadable READ personalFileReadable NOTIFY changed)
     Q_PROPERTY(QVariantMap trayIcon READ trayIcon NOTIFY trayIconChanged)
     Q_PROPERTY(bool canApply READ canApply CONSTANT)
+    Q_PROPERTY(int maxOutputBytes READ maxOutputBytes CONSTANT)
     Q_PROPERTY(bool applying READ applying NOTIFY changed)
     Q_PROPERTY(QString applyError READ applyError NOTIFY changed)
 
@@ -42,11 +43,13 @@ public:
     Q_INVOKABLE void refreshTrayIcon() { runPluginCommand("list"); }
     Q_INVOKABLE void setTrayIcon(bool enabled) { runPluginCommand(enabled ? "enable" : "disable"); }
     bool canApply() const;
+    int maxOutputBytes() const;
     bool applying() const;
     QString applyError() const;
 
     Q_INVOKABLE void reload();
     Q_INVOKABLE int characterCount(const QString &text) const;
+    Q_INVOKABLE int byteCount(const QString &text) const;
     Q_INVOKABLE bool saveEntry(const QString &oldKeys, const QString &keys, const QString &value);
     Q_INVOKABLE QVariantMap sequenceConflict(const QString &oldKeys, const QString &keys) const;
     Q_INVOKABLE bool deleteEntry(const QString &keys);
